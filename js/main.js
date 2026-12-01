@@ -164,12 +164,94 @@ document.getElementById('reset-battle-btn')?.addEventListener('click', () => {
 });
 
 document.getElementById('overlay-restart-btn')?.addEventListener('click', () => {
+  if (typeof startExactFightReplay === 'function') {
+    startExactFightReplay();
+  } else {
+    initBattle({ autoStart: true });
+  }
+});
+
+document.getElementById('overlay-next-round-btn')?.addEventListener('click', () => {
   if (state.mode === '4v4' && typeof applySmartEnemyStrategy === 'function') {
     applySmartEnemyStrategy();
   }
+  const bar = document.getElementById('replay-timeline-bar');
+  if (bar) bar.classList.add('hidden');
   initBattle({ autoStart: true });
+  if (typeof syncBgmForPage === 'function') {
+    syncBgmForPage(state.page, { newBattle: true });
+  }
 });
 
+function findReplayLogJumpIndex(direction) {
+  if (typeof battle === 'undefined' || !Array.isArray(battle.replaySnapshots) || !battle.replaySnapshots.length) {
+    return null;
+  }
+  const snaps = battle.replaySnapshots;
+  const slider = document.getElementById('replay-timeline-slider');
+  const curIdx = Math.max(0, Math.min(snaps.length - 1, Number(slider?.value) || 0));
+  const curLogCount = Array.isArray(snaps[curIdx]?.logs) ? snaps[curIdx].logs.length : 0;
+
+  if (direction < 0) {
+    for (let i = curIdx - 1; i >= 0; i--) {
+      const c = Array.isArray(snaps[i]?.logs) ? snaps[i].logs.length : 0;
+      if (c !== curLogCount) return i;
+    }
+    return Math.max(0, curIdx - 1);
+  }
+
+  for (let i = curIdx + 1; i < snaps.length; i++) {
+    const c = Array.isArray(snaps[i]?.logs) ? snaps[i].logs.length : 0;
+    if (c !== curLogCount) return i;
+  }
+  return Math.min(snaps.length - 1, curIdx + 1);
+}
+
+function stepReplayToNextLog(direction) {
+  if (typeof battle === 'undefined' || !Array.isArray(battle.replaySnapshots) || !battle.replaySnapshots.length) {
+    return;
+  }
+  const targetIdx = findReplayLogJumpIndex(direction);
+  if (targetIdx === null || typeof scrubReplayToIndex !== 'function') return;
+  const slider = document.getElementById('replay-timeline-slider');
+  if (slider) slider.value = String(targetIdx);
+  scrubReplayToIndex(targetIdx);
+}
+
+document.getElementById('replay-timeline-prev-btn')?.addEventListener('click', () => {
+  stepReplayToNextLog(-1);
+});
+
+document.getElementById('replay-timeline-next-btn')?.addEventListener('click', () => {
+  stepReplayToNextLog(1);
+});
+
+const replayTimelineSlider = document.getElementById('replay-timeline-slider');
+if (replayTimelineSlider) {
+  replayTimelineSlider.addEventListener('pointerdown', () => {
+    if (typeof battle !== 'undefined') {
+      battle.replayMode = true;
+      battle.running = false;
+      if (typeof state !== 'undefined') state.paused = true;
+      const playBtn = document.getElementById('replay-timeline-play-btn');
+      if (playBtn) playBtn.textContent = 'Play';
+    }
+  });
+  replayTimelineSlider.addEventListener('input', (e) => {
+    const nextIdx = Number(e.target.value) || 0;
+    if (typeof scrubReplayToIndex === 'function') {
+      scrubReplayToIndex(nextIdx);
+    }
+  });
+}document.getElementById('replay-timeline-play-btn')?.addEventListener('click', () => {
+  if (typeof battle === 'undefined' || !battle.replayMode) return;
+  battle.running = !battle.running;
+  state.paused = !battle.running;
+  const btn = document.getElementById('replay-timeline-play-btn');
+  if (btn) btn.textContent = battle.running ? 'Pause' : 'Play';
+  const pauseBtn = document.getElementById('pause-toggle-btn');
+  if (pauseBtn) pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+});
 document.getElementById('overlay-draft-btn')?.addEventListener('click', (e) => {
   if (typeof persistState === 'function') persistState();
   if (e.currentTarget?.tagName === 'A') return;
@@ -181,6 +263,17 @@ document.getElementById('clear-log-btn')?.addEventListener('click', () => {
   renderBattleLog();
 });
 
+document.getElementById('copy-log-btn')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const copied = typeof copyBattleLogsToClipboard === 'function' && (await copyBattleLogsToClipboard());
+  if (btn) {
+    const prevText = btn.textContent;
+    btn.textContent = copied ? 'Copied!' : 'Empty';
+    setTimeout(() => {
+      btn.textContent = prevText || 'Copy Logs';
+    }, 1200);
+  }
+});
 document.getElementById('draft-strategy-pick-btn')?.addEventListener('click', () => {
   const strat = document.getElementById('draft-strategy-select')?.value || 'balanced';
   state.playerSelection = buildStrategyTeam(strat);

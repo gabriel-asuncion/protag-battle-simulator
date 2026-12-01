@@ -1,0 +1,1303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aetherion Crest — 9-Battle Live Arena</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../../styles.css" />
+  <script>
+    window.__ROUTE_PREFIX__ = '../../../';
+    window.__INITIAL_PAGE__ = 'simulation_battle';
+  </script>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-50 selection:bg-amber-400 selection:text-slate-950">
+  <header class="relative z-20 px-3 sm:px-6 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2.5">
+      <a href="../" class="pcrd-menu-btn rounded-xl px-3 py-1.5 font-display text-xs font-extrabold text-amber-950">DRAFT</a>
+      <div>
+        <div class="font-display text-sm sm:text-base font-extrabold text-amber-300">9x LIVE BATTLE ARENA</div>
+        <div id="sim9-sub" class="text-[11px] text-slate-400">9 simultaneous real-team 4v4 battles</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button id="sim9-restart-btn" type="button" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 transition">
+        Restart 75x
+      </button>
+      <div class="flex items-center gap-1 rounded-xl bg-slate-900 border border-slate-700 px-2 py-1 text-xs font-mono-num">
+        <button id="sim-page-prev" type="button" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">◀</button>
+        <span id="sim-page-label" class="px-1.5 text-amber-300 font-bold">1–9 / 75</span>
+        <button id="sim-page-next" type="button" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold">▶</button>
+      </div>
+      <button id="sim9-pause-btn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+        Pause
+      </button>
+      <button id="sim9-speed-btn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-mono-num font-extrabold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition">
+        1x
+      </button>
+      <button id="sim9-results-btn" type="button" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-500/25 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/40 transition">
+        Results &amp; Logs
+      </button>
+    </div>
+  </header>
+
+  <main class="relative z-10 flex-1 w-full max-w-[1680px] mx-auto p-3 grid grid-cols-1 xl:grid-cols-12 gap-3">
+    <!-- 9 Simultaneous Lightweight HP-Only Battle Cards (Click any to view fullscreen) -->
+    <section id="sim9-grid" class="xl:col-span-8 grid grid-cols-1 md:grid-cols-3 gap-2.5"></section>
+
+    <!-- 1 Giant Unified Log Across All 75 Battles -->
+    <aside class="xl:col-span-4 flex flex-col bg-slate-950/90 border border-slate-800 rounded-2xl overflow-hidden h-[760px]">
+      <div class="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
+        <span class="text-xs font-extrabold uppercase tracking-wider text-amber-300">Unified Log (75 Battles)</span>
+        <div class="flex items-center gap-1.5">
+          <span id="sim9-log-count" class="text-[11px] font-mono-num text-slate-400">0</span>
+          <button id="sim9-copy-btn" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-amber-200">Copy (.TXT)</button>
+          <button id="sim9-clear-btn" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-rose-300">Clear</button>
+        </div>
+      </div>
+      <div id="sim9-log-stream" class="flex-1 overflow-y-auto p-2.5 space-y-1 font-mono-num text-[11px] leading-snug"></div>
+    </aside>
+  </main>
+
+  <!-- Fullscreen Single-Battle View Modal -->
+  <div id="sim9-fullscreen-modal" class="hidden fixed inset-0 z-50 bg-slate-950/95 flex flex-col justify-between p-4 sm:p-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+      <div>
+        <div id="sim9-fs-title" class="font-display text-lg sm:text-2xl font-extrabold text-amber-300">Arena #1 Fullscreen</div>
+        <div id="sim9-fs-meta" class="text-xs text-slate-400">Live 4v4 real-team combat</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="sim9-fs-prev-btn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
+          ← Prev Arena
+        </button>
+        <button id="sim9-fs-next-btn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">
+          Next Arena →
+        </button>
+        <button id="sim9-fs-close-btn" type="button" class="px-4 py-1.5 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950">
+          Exit Fullscreen
+        </button>
+      </div>
+    </div>
+
+    <div id="sim9-fs-stage" class="my-auto grid grid-cols-1 lg:grid-cols-2 gap-4 py-4"></div>
+
+    <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3">
+      <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 mb-1.5">Arena Log</div>
+      <div id="sim9-fs-log" class="max-h-40 overflow-y-auto space-y-1 font-mono-num text-[11px] text-slate-200"></div>
+    </div>
+  </div>
+
+  <!-- Result Screen Overlay with Logs -->
+  <div id="sim9-result-modal" class="hidden fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+        <h2 class="font-display text-base font-extrabold text-amber-300">75-BATTLE BENCHMARK RESULTS &amp; COMBAT LOGS</h2>
+        <div class="flex items-center gap-2">
+          <button id="sim9-download-results-btn" type="button" class="px-3 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-xs font-extrabold text-amber-200">Download .TXT</button>
+          <button id="sim9-close-results-btn" type="button" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">Close</button>
+        </div>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3">
+        <div id="sim9-result-summary" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+        <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 mb-2">All Combat Logs</div>
+          <pre id="sim9-result-logs" class="max-h-72 overflow-y-auto font-mono-num text-[11px] text-slate-200 whitespace-pre-wrap"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <nav aria-label="Primary Navigation" class="relative z-20 pb-3 px-3 flex justify-center">
+    <div class="pcrd-bottom-nav-dock rounded-full px-2 sm:px-3 py-1.5 flex items-center gap-1 sm:gap-2 max-w-full overflow-x-auto">
+      <a href="../../../index.html" data-page="lobby" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Home</a>
+      <a href="../../character/" data-page="character" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Character</a>
+      <a href="../../battle/" data-page="battle_draft" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Battle</a>
+      <a href="../../dummy/" data-page="dummy_draft" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Dummy</a>
+      <a href="../" data-page="simulation" class="pcrd-bottom-nav-tab is-active px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Simulation</a>
+    </div>
+  </nav>
+
+  <script src="../../../js/roster.js"></script>
+  <script src="../../../js/roster/aurelia_starcaller/aurelia_starcaller.js"></script>
+  <script src="../../../js/roster/bram_ironclad/bram_ironclad.js"></script>
+  <script src="../../../js/roster/christina_kimura/christina_kimura.js"></script>
+  <script src="../../../js/roster/corvus_voidweaver/corvus_voidweaver.js"></script>
+  <script src="../../../js/roster/elara_moonbloom/elara_moonbloom.js"></script>
+  <script src="../../../js/roster/fanggyi/fanggyi.js"></script>
+  <script src="../../../js/roster/garrick_stoneguard/garrick_stoneguard.js"></script>
+  <script src="../../../js/roster/ignis_emberheart/ignis_emberheart.js"></script>
+  <script src="../../../js/roster/inori_sakamoto/inori_sakamoto.js"></script>
+  <script src="../../../js/roster/jhita_leon/jhita_leon.js"></script>
+  <script src="../../../js/roster/kaelen_ashblade/kaelen_ashblade.js"></script>
+  <script src="../../../js/roster/kuki_shinomiya/kuki_shinomiya.js"></script>
+  <script src="../../../js/roster/kyouka/kyouka.js"></script>
+  <script src="../../../js/roster/llima/llima.js"></script>
+  <script src="../../../js/roster/lowan/lowan.js"></script>
+  <script src="../../../js/roster/lyra_windpiercer/lyra_windpiercer.js"></script>
+  <script src="../../../js/roster/mirella_hexthread/mirella_hexthread.js"></script>
+  <script src="../../../js/roster/monica/monica.js"></script>
+  <script src="../../../js/roster/muimi/muimi.js"></script>
+  <script src="../../../js/roster/neneka_okada/neneka_okada.js"></script>
+  <script src="../../../js/roster/ninon/ninon.js"></script>
+  <script src="../../../js/roster/nozomi/nozomi.js"></script>
+  <script src="../../../js/roster/orin_pyrecaster/orin_pyrecaster.js"></script>
+  <script src="../../../js/roster/plume/plume.js"></script>
+  <script src="../../../js/roster/rino_ikeda/rino_ikeda.js"></script>
+  <script src="../../../js/roster/seraphina_dawnblade/seraphina_dawnblade.js"></script>
+  <script src="../../../js/roster/serena/serena.js"></script>
+  <script src="../../../js/roster/sylas_sunweaver/sylas_sunweaver.js"></script>
+  <script src="../../../js/roster/sylvia_frostbow/sylvia_frostbow.js"></script>
+  <script src="../../../js/roster/talia_dewsong/talia_dewsong.js"></script>
+  <script src="../../../js/roster/tamaki/tamaki.js"></script>
+  <script src="../../../js/roster/training_dummy/training_dummy.js"></script>
+  <script src="../../../js/roster/tsumugi/tsumugi.js"></script>
+  <script src="../../../js/roster/vespera_nightstep/vespera_nightstep.js"></script>
+  <script src="../../../js/roster/yukari/yukari.js"></script>
+  <script src="../../../js/roster/zephyr_shadowstep/zephyr_shadowstep.js"></script>
+  <script>
+    (function () {
+      const STORAGE_KEY = 'aetherion_sim9_draft';
+      let cfg = { selectedIds: [], sideMode: 'any' };
+      try {
+        const parsed = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.selectedIds)) cfg.selectedIds = parsed.selectedIds;
+          else if (parsed.pinnedId) cfg.selectedIds = [parsed.pinnedId];
+          if (parsed.sideMode) cfg.sideMode = parsed.sideMode;
+        }
+      } catch (_) {}
+
+      // Exclude training_dummy so all 9 battles fight real character teams
+      const realRoster = (Array.isArray(window.CHARACTER_TEMPLATES) ? window.CHARACTER_TEMPLATES : []).filter(
+        (u) => u && u.id && u.id !== 'training_dummy'
+      );
+      function getRealRoster() {
+        const raw = Array.isArray(window.CHARACTER_TEMPLATES)
+          ? window.CHARACTER_TEMPLATES
+          : typeof CHARACTER_TEMPLATES !== 'undefined' && Array.isArray(CHARACTER_TEMPLATES)
+          ? CHARACTER_TEMPLATES
+          : [];
+        return raw.filter((u) => u && u.id && u.id !== 'training_dummy');
+      }
+
+      const pinnedPool = cfg.selectedIds
+        .map((id) => getRealRoster().find((u) => u.id === id))
+        .filter(Boolean);
+
+      const gridEl = document.getElementById('sim9-grid');
+      const logEl = document.getElementById('sim9-log-stream');
+      const countEl = document.getElementById('sim9-log-count');
+      const subEl = document.getElementById('sim9-sub');
+      const pauseBtn = document.getElementById('sim9-pause-btn');
+      const speedBtn = document.getElementById('sim9-speed-btn');
+      const resultModal = document.getElementById('sim9-result-modal');
+      const resultSummaryEl = document.getElementById('sim9-result-summary');
+      const resultLogsEl = document.getElementById('sim9-result-logs');
+      const fsModal = document.getElementById('sim9-fullscreen-modal');
+      const fsTitle = document.getElementById('sim9-fs-title');
+      const fsMeta = document.getElementById('sim9-fs-meta');
+      const fsStage = document.getElementById('sim9-fs-stage');
+      const fsLog = document.getElementById('sim9-fs-log');
+
+      subEl.textContent = pinnedPool.length
+        ? `Pinned (${pinnedPool.length}): ${pinnedPool.map((u) => u.name.split(' ')[0]).join(', ')} [${cfg.sideMode}] — click any card for fullscreen`
+        : 'Real 4v4 squads — click any card for fullscreen';
+
+      const SIM_COUNT = 75;
+      const CARDS_PER_PAGE = 9;
+      const speeds = [1, 2, 4];
+      let speedIdx = 0;
+      let paused = false;
+      let gridPage = 0;
+      let fullscreenId = null;
+      let battles = [];
+      let allLogs = [];
+      const pagePrevBtn = document.getElementById('sim-page-prev');
+      const pageNextBtn = document.getElementById('sim-page-next');
+      const pageLabelEl = document.getElementById('sim-page-label');
+
+      function updatePageLabel() {
+        if (!pageLabelEl) return;
+        const start = gridPage * CARDS_PER_PAGE + 1;
+        const end = Math.min(battles.length || SIM_COUNT, (gridPage + 1) * CARDS_PER_PAGE);
+        pageLabelEl.textContent = `${start}–${end} / ${battles.length || SIM_COUNT}`;
+      }
+
+      pagePrevBtn?.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil((battles.length || SIM_COUNT) / CARDS_PER_PAGE));
+        gridPage = (gridPage - 1 + totalPages) % totalPages;
+        renderGrid();
+      });
+
+      pageNextBtn?.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil((battles.length || SIM_COUNT) / CARDS_PER_PAGE));
+        gridPage = (gridPage + 1) % totalPages;
+        renderGrid();
+      });
+
+      function fmtClock(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      }
+
+      function addSimLog(battleId, sec, text) {
+        const line = `[${fmtClock(sec)}] [Arena #${battleId}] ${text}`;
+        allLogs.push(line);
+        countEl.textContent = String(allLogs.length);
+        const item = document.createElement('div');
+        item.className = 'text-slate-200';
+        item.textContent = line;
+        logEl.appendChild(item);
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function classifyDraftRole(tpl) {
+        const st = tpl?.stats || {};
+        const patk = Number(st.patk || 0);
+        const matk = Number(st.matk || 0);
+        const maxHp = Number(st.maxHp || 0);
+        const pdef = Number(st.pdef || 0);
+        const zone = String(tpl?.positionZone || '').toLowerCase();
+
+        const actions = [
+          tpl?.ub?.action,
+          tpl?.autoSkills?.auto?.action,
+          tpl?.autoSkills?.skill1?.action,
+          tpl?.autoSkills?.skill2?.action,
+          tpl?.autoSkills?.skill3?.action,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+
+        const desc = [
+          tpl?.ub?.desc,
+          tpl?.autoSkills?.auto?.desc,
+          tpl?.autoSkills?.skill1?.desc,
+          tpl?.autoSkills?.skill2?.desc,
+          tpl?.autoSkills?.skill3?.desc,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+
+        if (tpl?.id === 'fanggyi') {
+          return 'bruiser';
+        }
+        if (/heal|shield|ward|cleanse|haste|tp|buff|fortress|aegis/.test(actions + ' ' + desc) && maxHp < 34000 && Math.max(patk, matk) < 7200) {
+          return 'support';
+        }
+        if (zone === 'vanguard' || (maxHp >= 33000 && pdef >= 520)) {
+          return maxHp >= 35500 && patk < 4500 ? 'tank' : 'bruiser';
+        }
+        if (tpl?.damageType === 'magical' || matk > patk) {
+          return 'magic_dps';
+        }
+        if (patk >= 6500 || tpl?.damageType === 'physical') {
+          return 'phy_dps';
+        }
+        return 'bruiser';
+      }
+
+      function scoreSynergyCandidate(cand, anchorList, currentPicks) {
+        const candRole = classifyDraftRole(cand);
+        const candDmgType = cand?.damageType || 'physical';
+        const rolesPresent = new Set([...anchorList, ...currentPicks].map(classifyDraftRole));
+        let score = 1 + Math.random() * 0.4;
+
+        const hasPhyCarry = anchorList.some((u) => classifyDraftRole(u) === 'phy_dps');
+        const hasMagicCarry = anchorList.some((u) => classifyDraftRole(u) === 'magic_dps');
+
+        if (hasPhyCarry) {
+          if (!rolesPresent.has('tank') && candRole === 'tank') score += 4.5;
+          if (!rolesPresent.has('support') && candRole === 'support') score += 3.5;
+          if (!rolesPresent.has('bruiser') && candRole === 'bruiser') score += 2.5;
+          if (candDmgType === 'physical' && candRole !== 'magic_dps') score += 1.5;
+          if (candRole === 'magic_dps') score -= 1.2;
+        } else if (hasMagicCarry) {
+          if (!rolesPresent.has('tank') && candRole === 'tank') score += 4.5;
+          if (!rolesPresent.has('support') && candRole === 'support') score += 3.5;
+          if (candRole === 'magic_dps') score += 2.0;
+          if (candRole === 'phy_dps') score -= 1.0;
+        } else {
+          if (!rolesPresent.has('tank') && candRole === 'tank') score += 2.5;
+          if (!rolesPresent.has('support') && candRole === 'support') score += 2.0;
+          if (!rolesPresent.has('phy_dps') && candRole === 'phy_dps') score += 1.8;
+        }
+
+        return score;
+      }
+
+      function pickRealTeam(side, usedIds, roster) {
+        const pinnedPool = cfg.selectedIds
+          .map((id) => roster.find((u) => u.id === id))
+          .filter(Boolean);
+        const picks = [];
+        for (const tpl of pinnedPool) {
+          if (picks.length >= 4 || usedIds.has(tpl.id)) continue;
+          const place =
+            cfg.sideMode === 'both' ||
+            cfg.sideMode === side ||
+            (cfg.sideMode === 'any' && Math.random() < 0.5);
+          if (place) {
+            picks.push(tpl);
+            usedIds.add(tpl.id);
+          }
+        }
+
+        const anchors = picks.length > 0 ? picks : pinnedPool;
+        const uniqueAvail = roster.filter((u) => !usedIds.has(u.id));
+        const pool = uniqueAvail.length >= 4 - picks.length ? uniqueAvail : roster;
+        let safety = 0;
+        while (picks.length < 4 && pool.length && safety < 120) {
+          safety++;
+          const freshCandidates = pool.filter((u) => !usedIds.has(u.id) || uniqueAvail.length < 4 - picks.length);
+          const sourceList = freshCandidates.length ? freshCandidates : pool;
+          let bestCandidate = sourceList[0];
+          let bestScore = -Infinity;
+          for (const cand of sourceList) {
+            const s = scoreSynergyCandidate(cand, anchors, picks);
+            if (s > bestScore) {
+              bestScore = s;
+              bestCandidate = cand;
+            }
+          }
+          if (!usedIds.has(bestCandidate.id) || uniqueAvail.length < 4 - picks.length) {
+            picks.push(bestCandidate);
+            usedIds.add(bestCandidate.id);
+          }
+        }
+        while (picks.length < 4 && roster.length) {
+          picks.push(roster[picks.length % roster.length]);
+        }
+        return picks.slice(0, 4).map((tpl, i) => {
+          const st = tpl.stats || {};
+          const maxHp = Math.max(1000, Number(st.maxHp || 12000));
+          const atk = Math.max(200, Number(tpl.damageType === 'magical' ? (st.matk || st.patk || 1400) : (st.patk || st.matk || 1400)));
+          const def = Math.max(0, Number(tpl.damageType === 'magical' ? (st.mdef || 350) : (st.pdef || 350)));
+          const spd = Math.max(0.4, Number(st.actionSpeed || 1.0));
+          const ubCfg = tpl?.ub || null;
+          const skillEntries = [
+            tpl?.autoSkills?.auto,
+            tpl?.autoSkills?.skill1,
+            tpl?.autoSkills?.skill2,
+            tpl?.autoSkills?.skill3,
+          ].filter(Boolean);
+          const supportKitText = [
+            ubCfg?.action,
+            ubCfg?.desc,
+            ...skillEntries.flatMap((sk) => [sk?.action, sk?.desc]),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          const hasHealSkill =
+            Boolean(ubCfg?.healMult || ubCfg?.healFlatBase || ubCfg?.healMatkMult) ||
+            skillEntries.some((sk) => Boolean(sk?.healMult || sk?.healFlatBase || sk?.healMatkMult)) ||
+            /\b(heal|heals|healing|recover|recovers|leech|drain|vitae|dew)\b/.test(supportKitText);
+          const hasShieldSkill =
+            Boolean(ubCfg?.shieldMult || ubCfg?.shieldAmount || ubCfg?.shieldDefMult || ubCfg?.shieldHpPct) ||
+            skillEntries.some((sk) => Boolean(sk?.shieldMult || sk?.shieldAmount || sk?.shieldDefMult || sk?.shieldHpPct)) ||
+            /\b(shield|shields|ward|aegis|barrier|fortress|veil)\b/.test(supportKitText);
+
+          const rawHealRef =
+            Number(ubCfg?.healFlatBase || 0) ||
+            (Number(ubCfg?.healMult || 0) > 0 ? atk * Number(ubCfg.healMult) : 0) ||
+            skillEntries.reduce((m, sk) => Math.max(m, Number(sk?.healMult || 0) > 0 ? atk * Number(sk.healMult) : 0), 0);
+          const healBase = hasHealSkill
+            ? Math.max(120, Math.min(2200, Math.round((rawHealRef > 0 ? rawHealRef : atk * 0.35) * 0.32)))
+            : 0;
+
+          const rawShieldRef =
+            Number(ubCfg?.shieldAmount || 0) ||
+            (Number(ubCfg?.shieldDefMult || 0) > 0 ? def * Number(ubCfg.shieldDefMult) : 0) ||
+            (Number(ubCfg?.shieldHpPct || 0) > 0 ? maxHp * Number(ubCfg.shieldHpPct) : 0) ||
+            (Number(ubCfg?.shieldMult || 0) > 0 ? atk * Number(ubCfg.shieldMult) : 0) ||
+            skillEntries.reduce((m, sk) => {
+              const dShield = Number(sk?.shieldDefMult || 0) > 0 ? def * Number(sk.shieldDefMult) : 0;
+              const aShield = Number(sk?.shieldMult || 0) > 0 ? atk * Number(sk.shieldMult) : 0;
+              return Math.max(m, dShield, aShield);
+            }, 0);
+          const shieldBase = hasShieldSkill
+            ? Math.max(180, Math.min(2800, Math.round((rawShieldRef > 0 ? rawShieldRef : atk * 0.4 + def * 1.5) * 0.35)))
+            : 0;
+
+          return {
+            uid: `${side}_${i}_${tpl.id}`,
+            templateId: tpl.id,
+            name: tpl.name,
+            damageType: tpl.damageType || 'physical',
+            role: tpl.positionZone || 'combat',
+            posX: Number(tpl.distance ?? 400),
+            ubCfg: tpl.ub || null,
+            side,
+            hp: maxHp,
+            maxHp,
+            atk,
+            def,
+            spd,
+            tp: Math.floor(Math.random() * 250),
+            gauge: Math.random() * 50,
+            alive: true,
+            shield: 0,
+            healBase,
+            shieldBase,
+            hasHealSkill,
+            hasShieldSkill,
+            dmgDealt: 0,
+            dmgTaken: 0,
+            healDone: 0,
+            shieldGiven: 0,
+            zoneMagicAmpDealt: 0,
+            zoneTpGranted: 0,
+          };
+        });
+      }
+
+      function makeArena(id, roster) {
+        const pTeam = pickRealTeam('player', new Set(), roster);
+        const eTeam = pickRealTeam('enemy', new Set(), roster);
+        const b = {
+          id,
+          elapsed: 0,
+          ended: false,
+          won: false,
+          outcomeText: 'LIVE',
+          units: [...pTeam, ...eTeam],
+          fields: [],
+          logs: [],
+          totals: {
+            player: { dmgDealt: 0, dmgTaken: 0, healDone: 0, shieldGiven: 0, zoneMagicAmpDealt: 0, zoneTpGranted: 0 },
+            enemy: { dmgDealt: 0, dmgTaken: 0, healDone: 0, shieldGiven: 0, zoneMagicAmpDealt: 0, zoneTpGranted: 0 },
+          },
+        };
+        const initLine = `[${fmtClock(0)}] [Arena #${id}] Battle started (4 vs 4).`;
+        b.logs.push(initLine);
+        allLogs.push(initLine);
+        return b;
+      }
+
+      function recordLog(b, text) {
+        const line = `[${fmtClock(b.elapsed)}] [Arena #${b.id}] ${text}`;
+        b.logs.push(line);
+        allLogs.push(line);
+        countEl.textContent = String(allLogs.length);
+        const row = document.createElement('div');
+        row.className = 'text-slate-200';
+        row.textContent = line;
+        logEl.appendChild(row);
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function startNine() {
+        const roster = getRealRoster();
+        if (!roster.length) return;
+        const activePinned = cfg.selectedIds
+          .map((id) => roster.find((u) => u.id === id))
+          .filter(Boolean);
+        subEl.textContent = activePinned.length
+          ? `Selected (${activePinned.length}): ${activePinned.map((u) => u.name.split(' ')[0]).join(', ')} [${cfg.sideMode}] — click any card for fullscreen`
+          : 'Real 4v4 squads — click any card for fullscreen';
+
+        battles = [];
+        allLogs = [];
+        paused = false;
+        pauseBtn.textContent = 'Pause';
+        logEl.innerHTML = '';
+        countEl.textContent = '0';
+
+        gridPage = 0;
+        for (let i = 1; i <= SIM_COUNT; i++) {
+          battles.push(makeArena(i, roster));
+        }
+        for (const entry of allLogs) {
+          const row = document.createElement('div');
+          row.className = 'text-slate-200';
+          row.textContent = entry;
+          logEl.appendChild(row);
+        }
+        countEl.textContent = String(allLogs.length);
+        logEl.scrollTop = logEl.scrollHeight;
+        renderGrid();
+      }
+
+      function getActiveZoneForUnit(b, unit) {
+        if (!Array.isArray(b.fields) || !unit) return null;
+        const ux = Number(unit.posX ?? 400);
+        for (const f of b.fields) {
+          if (!f || f.remaining <= 0 || f.side !== unit.side) continue;
+          const fx = Number(f.x ?? ux);
+          const range = Number(f.range ?? 400);
+          if (Math.abs(ux - fx) <= range) {
+            return f;
+          }
+        }
+        return null;
+      }
+
+      function stepArena(b, dt) {
+        if (b.ended || dt <= 0) return;
+        b.elapsed += dt;
+
+        if (!Array.isArray(b.fields)) b.fields = [];
+        for (let i = b.fields.length - 1; i >= 0; i--) {
+          const f = b.fields[i];
+          f.remaining -= dt;
+          if (f.tpRegenPerSec > 0) {
+            f.tpTickAccum = (Number(f.tpTickAccum) || 0) + dt;
+            if (f.tpTickAccum >= 1.0) {
+              const wholeSec = Math.floor(f.tpTickAccum);
+              f.tpTickAccum -= wholeSec;
+              const regenAmt = Math.round(f.tpRegenPerSec * wholeSec);
+              for (const ally of b.units) {
+                if (!ally.alive || ally.hp <= 0 || ally.side !== f.side) continue;
+                if (Math.abs(Number(ally.posX ?? 400) - Number(f.x ?? 400)) <= Number(f.range ?? 400)) {
+                  const beforeTp = ally.tp;
+                  ally.tp = Math.min(1000, ally.tp + regenAmt);
+                  const actualTp = ally.tp - beforeTp;
+                  if (actualTp > 0) {
+                    ally.zoneTpGranted = (Number(ally.zoneTpGranted) || 0) + actualTp;
+                    if (b.totals?.[f.side]) {
+                      b.totals[f.side].zoneTpGranted = (Number(b.totals[f.side].zoneTpGranted) || 0) + actualTp;
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (f.remaining <= 0) {
+            recordLog(b, `◆ ${f.label || 'Zone'} expired.`);
+            b.fields.splice(i, 1);
+          }
+        }
+
+        for (const u of b.units) {
+          if (!u.alive || u.hp <= 0) continue;
+          u.gauge += u.spd * 28 * dt;
+          if (u.gauge >= 100) {
+            u.gauge -= 100;
+            const zone = getActiveZoneForUnit(b, u);
+            const tpGainMult = zone?.tpGainPct ? 1 + Number(zone.tpGainPct) : 1;
+            const baseTpGain = Math.round(90 * tpGainMult);
+            const beforeTp = u.tp;
+            u.tp = Math.min(1000, u.tp + baseTpGain);
+            const gainedTp = u.tp - beforeTp;
+            const bonusTpFromZone = zone?.tpGainPct ? Math.max(0, gainedTp - 90) : 0;
+            if (bonusTpFromZone > 0) {
+              u.zoneTpGranted = (Number(u.zoneTpGranted) || 0) + bonusTpFromZone;
+              if (b.totals?.[u.side]) {
+                b.totals[u.side].zoneTpGranted = (Number(b.totals[u.side].zoneTpGranted) || 0) + bonusTpFromZone;
+              }
+            }
+
+            const foes = b.units.filter((t) => t.alive && t.hp > 0 && t.side !== u.side);
+            if (!foes.length) continue;
+            const target = foes[Math.floor(Math.random() * foes.length)];
+            const isUb = u.tp >= 1000;
+            if (isUb) u.tp = 0;
+
+            const magicAmpMult =
+              zone && u.damageType === 'magical' && Number(zone.matkPct) > 0
+                ? 1 + Number(zone.matkPct)
+                : 1;
+            const baseRaw = u.atk * (isUb ? 2.15 : 1.0) * (100 / (100 + target.def * 0.45));
+            const raw = baseRaw * magicAmpMult;
+            const mit = Math.max(1, Math.round(raw));
+            const baseMit = Math.max(1, Math.round(baseRaw));
+            const zoneAmpDmg = magicAmpMult > 1 ? Math.max(0, mit - baseMit) : 0;
+
+            const blocked = Math.min(target.shield, mit);
+            target.shield = Math.max(0, target.shield - blocked);
+            const finalDmg = Math.max(0, mit - blocked);
+
+            target.hp = Math.max(0, target.hp - finalDmg);
+            u.dmgDealt += finalDmg;
+            target.dmgTaken += finalDmg;
+            if (zoneAmpDmg > 0) {
+              u.zoneMagicAmpDealt = (Number(u.zoneMagicAmpDealt) || 0) + zoneAmpDmg;
+              if (b.totals?.[u.side]) {
+                b.totals[u.side].zoneMagicAmpDealt = (Number(b.totals[u.side].zoneMagicAmpDealt) || 0) + zoneAmpDmg;
+              }
+            }
+            if (b.totals?.[u.side]) b.totals[u.side].dmgDealt += finalDmg;
+            if (b.totals?.[target.side]) b.totals[target.side].dmgTaken += finalDmg;
+
+            const grantHealToTarget = (healer, recipient, rawHealAmount) => {
+              if (!healer || !recipient || !recipient.alive || recipient.hp <= 0) return 0;
+              const missingHp = Math.max(0, recipient.maxHp - recipient.hp);
+              const actualHeal = Math.max(0, Math.min(missingHp, Math.round(rawHealAmount || 0)));
+              if (actualHeal <= 0) return 0;
+              recipient.hp = Math.min(recipient.maxHp, recipient.hp + actualHeal);
+              healer.healDone = (Number(healer.healDone) || 0) + actualHeal;
+              if (b.totals?.[healer.side]) {
+                b.totals[healer.side].healDone = (Number(b.totals[healer.side].healDone) || 0) + actualHeal;
+              }
+              return actualHeal;
+            };
+
+            const grantShieldToTarget = (caster, recipient, rawShieldAmount) => {
+              if (!caster || !recipient || !recipient.alive || recipient.hp <= 0) return 0;
+              const shieldAmt = Math.max(0, Math.round(rawShieldAmount || 0));
+              if (shieldAmt <= 0) return 0;
+              recipient.shield = (Number(recipient.shield) || 0) + shieldAmt;
+              caster.shieldGiven = (Number(caster.shieldGiven) || 0) + shieldAmt;
+              if (b.totals?.[caster.side]) {
+                b.totals[caster.side].shieldGiven = (Number(b.totals[caster.side].shieldGiven) || 0) + shieldAmt;
+              }
+              return shieldAmt;
+            };
+
+            const livingAllies = b.units.filter((a) => a.alive && a.hp > 0 && a.side === u.side);
+            const lowestHpAlly = livingAllies.length
+              ? livingAllies.reduce((best, cur) => (cur.hp / cur.maxHp < best.hp / best.maxHp ? cur : best), livingAllies[0])
+              : null;
+
+            if (isUb && u.templateId === 'fanggyi') {
+              const ward = Math.round(u.maxHp * 0.25);
+              const grantedWard = grantShieldToTarget(u, u, ward);
+              recordLog(b, `★ ${u.name} raised Bastion Shield (+${grantedWard}) and hit ${target.name} for ${finalDmg} DMG.`);
+            } else if (isUb && u.templateId === 'neneka_okada') {
+              const ubCfg = u.ubCfg || {};
+              const fieldRange = Number(ubCfg.fieldRange ?? 400);
+              const fieldDuration = Number(ubCfg.fieldDuration ?? 18);
+              const matkPct = Number(ubCfg.matkPct ?? 0.40);
+              const tpGainPct = Number(ubCfg.tpGainPct ?? 0.30);
+              const tpRegenPerSec = Number(ubCfg.tpRegenPerSec ?? 15);
+              const existing = b.fields.find((f) => f.sourceUid === u.uid);
+              if (existing) {
+                existing.x = Number(u.posX ?? 660);
+                existing.range = fieldRange;
+                existing.remaining = fieldDuration;
+                existing.matkPct = matkPct;
+                existing.tpGainPct = tpGainPct;
+                existing.tpRegenPerSec = tpRegenPerSec;
+                existing.label = `${u.name}'s Zone`;
+              } else {
+                b.fields.push({
+                  id: `zone_${u.uid}`,
+                  sourceUid: u.uid,
+                  side: u.side,
+                  label: `${u.name}'s Zone`,
+                  x: Number(u.posX ?? 660),
+                  range: fieldRange,
+                  remaining: fieldDuration,
+                  matkPct,
+                  tpGainPct,
+                  tpRegenPerSec,
+                  tpTickAccum: 0,
+                });
+              }
+              const ampTag = zoneAmpDmg > 0 ? ` [+${zoneAmpDmg} Zone Amp]` : '';
+              recordLog(
+                b,
+                `★ ${u.name} UB hit ${target.name} for ${finalDmg} DMG${ampTag} & deployed ${fieldRange}-range Zone (+${Math.round(matkPct * 100)}% Magic Amp, +${Math.round(tpGainPct * 100)}% TP Gain, +${tpRegenPerSec} TP/s for ${fieldDuration}s).`
+              );
+            } else {
+              const sustainParts = [];
+              if (u.hasHealSkill) {
+                if (isUb) {
+                  let ubHealed = 0;
+                  for (const ally of livingAllies) {
+                    ubHealed += grantHealToTarget(u, ally, u.healBase * 0.85);
+                  }
+                  if (ubHealed > 0) sustainParts.push(`Healed +${ubHealed}`);
+                } else if (lowestHpAlly && lowestHpAlly.hp < lowestHpAlly.maxHp) {
+                  const healed = grantHealToTarget(u, lowestHpAlly, u.healBase * 0.65);
+                  if (healed > 0) sustainParts.push(`Healed ${lowestHpAlly.name} +${healed}`);
+                }
+              }
+
+              if (u.hasShieldSkill) {
+                if (isUb) {
+                  let ubShielded = 0;
+                  for (const ally of livingAllies) {
+                    ubShielded += grantShieldToTarget(u, ally, u.shieldBase * 0.85);
+                  }
+                  if (ubShielded > 0) sustainParts.push(`Shielded +${ubShielded}`);
+                } else if (lowestHpAlly && Number(lowestHpAlly.shield || 0) < u.shieldBase * 1.5) {
+                  const shielded = grantShieldToTarget(u, lowestHpAlly, u.shieldBase * 0.65);
+                  if (shielded > 0) sustainParts.push(`Shielded ${lowestHpAlly.name} +${shielded}`);
+                }
+              }
+
+              const dmgTxt =
+                finalDmg === 0 && blocked > 0
+                  ? `${blocked} BLOCKED`
+                  : blocked > 0
+                  ? `${finalDmg} DMG (${blocked} BLOCKED)`
+                  : `${finalDmg} DMG`;
+              const zoneTag = zoneAmpDmg > 0 ? ` [Zone +${zoneAmpDmg} Magic DMG]` : '';
+              const sustainTag = sustainParts.length ? ` [${sustainParts.join(', ')}]` : '';
+              recordLog(b, `${u.name} ${isUb ? 'UB' : 'hit'} ${target.name} for ${dmgTxt}${zoneTag}${sustainTag}.`);
+            }
+
+            if (target.hp <= 0 && target.alive) {
+              target.alive = false;
+              target.tp = 0;
+              recordLog(b, `💀 ${target.name} (${target.side.toUpperCase()}) defeated.`);
+            }
+          }
+        }
+
+        const pAlive = b.units.filter((u) => u.side === 'player' && u.alive && u.hp > 0).length;
+        const eAlive = b.units.filter((u) => u.side === 'enemy' && u.alive && u.hp > 0).length;
+        if (eAlive === 0) {
+          b.ended = true;
+          b.won = true;
+          b.outcomeText = 'WIN';
+          recordLog(b, `🏁 Battle #${b.id} finished — Player squad won.`);
+        } else if (pAlive === 0) {
+          b.ended = true;
+          b.won = false;
+          b.outcomeText = 'LOSE';
+          recordLog(b, `🏁 Battle #${b.id} finished — Player squad lost.`);
+        } else if (b.elapsed >= 90) {
+          b.ended = true;
+          b.won = pAlive >= eAlive;
+          b.outcomeText = pAlive >= eAlive ? 'WIN' : 'LOSE';
+          recordLog(b, `⏱️ Battle #${b.id} timed out at 01:30 (${b.outcomeText}).`);
+        }
+      }
+
+      // Lightweight HP-only rendering (zero FX/audio/sprite sheet slicing during 9-battle simulation)
+      function renderHpRow(u) {
+        const pct = Math.max(0, Math.min(100, Math.round((u.hp / u.maxHp) * 100)));
+        return `
+          <div class="py-0.5 ${u.alive ? '' : 'opacity-40 line-through'}">
+            <div class="flex items-center justify-between gap-1 text-[10px] font-mono-num">
+              <span class="truncate font-semibold text-slate-200">${u.name}</span>
+              <span class="text-slate-300 shrink-0">${Math.round(u.hp)}/${Math.round(u.maxHp)}</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+              <div class="h-full ${u.side === 'player' ? 'bg-emerald-400' : 'bg-rose-500'}" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderGrid() {
+        updatePageLabel();
+        const pageSlice = battles.slice(gridPage * CARDS_PER_PAGE, (gridPage + 1) * CARDS_PER_PAGE);
+        gridEl.innerHTML = pageSlice
+          .map((b) => {
+            const pUnits = b.units.filter((u) => u.side === 'player');
+            const eUnits = b.units.filter((u) => u.side === 'enemy');
+            return `
+              <div
+                data-arena-id="${b.id}"
+                class="sim9-card cursor-pointer rounded-2xl border ${
+                  b.ended ? 'border-amber-400/60' : 'border-slate-800 hover:border-amber-400/70'
+                } bg-slate-900/90 p-3 flex flex-col justify-between transition"
+              >
+                <div class="flex items-center justify-between text-xs border-b border-slate-800 pb-1.5 mb-2">
+                  <span class="font-mono-num font-extrabold text-amber-300">Arena #${b.id} · ${fmtClock(b.elapsed)}</span>
+                  <span class="px-2 py-0.5 rounded font-extrabold text-[10px] ${
+                    b.ended
+                      ? b.won
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-rose-500/20 text-rose-300'
+                      : 'bg-sky-500/15 text-sky-300'
+                  }">${b.outcomeText}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="space-y-1">
+                    <div class="text-[9px] font-extrabold uppercase tracking-wider text-emerald-300">Player HP</div>
+                    ${pUnits.map(renderHpRow).join('')}
+                  </div>
+                  <div class="space-y-1">
+                    <div class="text-[9px] font-extrabold uppercase tracking-wider text-rose-300">Enemy HP</div>
+                    ${eUnits.map(renderHpRow).join('')}
+                  </div>
+                </div>
+                <div class="mt-2 pt-1.5 border-t border-slate-800/80 text-[10px] text-slate-400 flex items-center justify-between">
+                  <span>Click to view fullscreen</span>
+                  <span class="text-amber-300 font-bold">Expand ↗</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        gridEl.querySelectorAll('.sim9-card').forEach((card) => {
+          card.addEventListener('click', () => {
+            openFullscreen(Number(card.getAttribute('data-arena-id')));
+          });
+        });
+
+        if (fullscreenId !== null && !fsModal.classList.contains('hidden')) {
+          renderFullscreenContent();
+        }
+      }
+
+      function openFullscreen(id) {
+        fullscreenId = id;
+        renderFullscreenContent();
+        fsModal.classList.remove('hidden');
+      }
+
+      function renderFullscreenContent() {
+        const b = battles.find((x) => x.id === fullscreenId);
+        if (!b) return;
+        fsTitle.textContent = `Arena #${b.id} — Fullscreen View`;
+        fsMeta.textContent = `Time ${fmtClock(b.elapsed)} · Status: ${b.outcomeText} · Real 4v4 Teams`;
+
+        const renderSideBox = (side, title, barColor) => {
+          const list = b.units.filter((u) => u.side === side);
+          return `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div class="text-xs font-extrabold uppercase tracking-wider ${barColor}">${title}</div>
+              ${list
+                .map((u) => {
+                  const pct = Math.max(0, Math.min(100, Math.round((u.hp / u.maxHp) * 100)));
+                  return `
+                    <div class="space-y-1 ${u.alive ? '' : 'opacity-45'}">
+                      <div class="flex items-center justify-between text-xs font-mono-num">
+                        <span class="font-bold text-slate-100">${u.name} ${u.alive ? '' : '(KO)'}</span>
+                        <span class="text-slate-300">${Math.round(u.hp)} / ${Math.round(u.maxHp)} HP (${pct}%)</span>
+                      </div>
+                      <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full ${side === 'player' ? 'bg-emerald-400' : 'bg-rose-500'}" style="width:${pct}%"></div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          `;
+        };
+
+        fsStage.innerHTML =
+          renderSideBox('player', 'Player Squad', 'text-emerald-300') +
+          renderSideBox('enemy', 'Enemy Squad', 'text-rose-300');
+
+        fsLog.innerHTML = b.logs.map((line) => `<div>${line}</div>`).join('');
+        fsLog.scrollTop = fsLog.scrollHeight;
+      }
+
+      function sumSideMetric(b, side, key) {
+        if (b.totals && b.totals[side] && typeof b.totals[side][key] === 'number') {
+          return b.totals[side][key];
+        }
+        return b.units
+          .filter((u) => u.side === side)
+          .reduce((acc, u) => acc + (Number(u[key]) || 0), 0);
+      }
+
+      function formatBattleStatsBlock(b) {
+        const pDealt = sumSideMetric(b, 'player', 'dmgDealt');
+        const pTaken = sumSideMetric(b, 'player', 'dmgTaken');
+        const pHeal = sumSideMetric(b, 'player', 'healDone');
+        const pShield = sumSideMetric(b, 'player', 'shieldGiven');
+
+        const eDealt = sumSideMetric(b, 'enemy', 'dmgDealt');
+        const eTaken = sumSideMetric(b, 'enemy', 'dmgTaken');
+        const eHeal = sumSideMetric(b, 'enemy', 'healDone');
+        const eShield = sumSideMetric(b, 'enemy', 'shieldGiven');
+
+        const unitLines = b.units.map(
+          (u) =>
+            `  - [${u.side.toUpperCase()}] ${u.name}: Dealt ${Math.round(u.dmgDealt || 0)} | Taken ${Math.round(
+              u.dmgTaken || 0
+            )} | Heal ${Math.round(u.healDone || 0)} | Shield ${Math.round(u.shieldGiven || 0)}`
+        );
+
+        return [
+          `=== Arena #${b.id} Summary (${b.outcomeText}, ${fmtClock(b.elapsed)}) ===`,
+          `  Player Totals -> Dealt: ${Math.round(pDealt)} | Taken: ${Math.round(pTaken)} | Heal/Shield: ${Math.round(
+            pHeal + pShield
+          )} (H:${Math.round(pHeal)} / S:${Math.round(pShield)})`,
+          `  Enemy Totals  -> Dealt: ${Math.round(eDealt)} | Taken: ${Math.round(eTaken)} | Heal/Shield: ${Math.round(
+            eHeal + eShield
+          )} (H:${Math.round(eHeal)} / S:${Math.round(eShield)})`,
+          ...unitLines,
+        ].join('\n');
+      }
+
+      function summarizeTeammatePull(battleList, focusId) {
+        if (!focusId || !Array.isArray(battleList) || !battleList.length) return [];
+        const map = new Map();
+
+        for (const b of battleList) {
+          for (const side of ['player', 'enemy']) {
+            const rosterSide = Array.isArray(b.squads?.[side])
+              ? b.squads[side]
+              : (b.units || []).filter((u) => u.side === side).map((u) => ({ id: u.templateId, name: u.name }));
+            const hasFocus = rosterSide.some((m) => m.id === focusId);
+            if (!hasFocus) continue;
+
+            const sideWon = side === 'player' ? Boolean(b.won) : !b.won;
+            const sideDmg = Number(b.totals?.[side]?.dmgDealt || 0);
+            const oppSide = side === 'player' ? 'enemy' : 'player';
+            const oppDmg = Math.max(1, Number(b.totals?.[oppSide]?.dmgDealt || 0));
+            const ratio = sideDmg / oppDmg;
+
+            for (const mate of rosterSide) {
+              if (!mate || !mate.id || mate.id === focusId) continue;
+              const entry = map.get(mate.id) || {
+                id: mate.id,
+                name: mate.name || mate.id,
+                battles: 0,
+                wins: 0,
+                ratioSum: 0,
+              };
+              entry.battles += 1;
+              if (sideWon) entry.wins += 1;
+              entry.ratioSum += ratio;
+              map.set(mate.id, entry);
+            }
+          }
+        }
+
+        return Array.from(map.values())
+          .sort(
+            (a, b) =>
+              b.battles - a.battles ||
+              (b.wins / Math.max(1, b.battles)) - (a.wins / Math.max(1, a.battles))
+          )
+          .map((item) => ({
+            ...item,
+            winRatePct: Number(((item.wins / Math.max(1, item.battles)) * 100).toFixed(1)),
+            avgRatio: Number((item.ratioSum / Math.max(1, item.battles)).toFixed(2)),
+          }));
+      }
+
+      function buildBenchmarkSummary(allBattles) {
+        const total = allBattles.length || 0;
+        const endedBattles = allBattles.filter((b) => b.ended);
+        const wins = endedBattles.filter((b) => b.won).length;
+        const winRatePct = endedBattles.length ? ((wins / endedBattles.length) * 100).toFixed(1) : '0.0';
+
+        let pDealtSum = 0;
+        let pTakenSum = 0;
+        let pHealShieldSum = 0;
+        let eDealtSum = 0;
+        let eTakenSum = 0;
+        let eHealShieldSum = 0;
+
+        for (const b of allBattles) {
+          pDealtSum += sumSideMetric(b, 'player', 'dmgDealt');
+          pTakenSum += sumSideMetric(b, 'player', 'dmgTaken');
+          pHealShieldSum += sumSideMetric(b, 'player', 'healDone') + sumSideMetric(b, 'player', 'shieldGiven');
+          eDealtSum += sumSideMetric(b, 'enemy', 'dmgDealt');
+          eTakenSum += sumSideMetric(b, 'enemy', 'dmgTaken');
+          eHealShieldSum += sumSideMetric(b, 'enemy', 'healDone') + sumSideMetric(b, 'enemy', 'shieldGiven');
+        }
+
+        let pZoneAmpSum = 0;
+        let pZoneTpSum = 0;
+        for (const b of allBattles) {
+          pZoneAmpSum += Number(b.totals?.player?.zoneMagicAmpDealt || 0);
+          pZoneTpSum += Number(b.totals?.player?.zoneTpGranted || 0);
+        }
+
+        const avgPDealt = total ? Math.round(pDealtSum / total) : 0;
+        const avgPTaken = total ? Math.round(pTakenSum / total) : 0;
+        const avgPHealShield = total ? Math.round(pHealShieldSum / total) : 0;
+        const avgPZoneAmp = total ? Math.round(pZoneAmpSum / total) : 0;
+        const avgPZoneTp = total ? Math.round(pZoneTpSum / total) : 0;
+        const avgEDealt = total ? Math.round(eDealtSum / total) : 0;
+
+        const roster = getRealRoster();
+        const pinnedIds = Array.isArray(cfg.selectedIds) ? cfg.selectedIds : [];
+        const focusTpl = pinnedIds.length ? roster.find((u) => u.id === pinnedIds[0]) : null;
+        const focusRole = focusTpl ? classifyDraftRole(focusTpl) : 'general_squad';
+
+        let focusAppearances = 0;
+        let focusWins = 0;
+        let focusDmgSum = 0;
+        let focusTakenSum = 0;
+        let focusHsSum = 0;
+
+        for (const b of allBattles) {
+          const matchingUnits = focusTpl ? b.units.filter((u) => u.templateId === focusTpl.id) : [];
+          if (matchingUnits.length > 0) {
+            focusAppearances += 1;
+            const wonOnAnySide = matchingUnits.some(
+              (u) => b.ended && ((u.side === 'player' && b.won) || (u.side === 'enemy' && !b.won))
+            );
+            if (wonOnAnySide) focusWins += 1;
+            for (const u of matchingUnits) {
+              focusDmgSum += Number(u.dmgDealt || 0);
+              focusTakenSum += Number(u.dmgTaken || 0);
+              focusHsSum += Number(u.healDone || 0) + Number(u.shieldGiven || 0);
+            }
+          }
+        }
+
+        const focusWinRate = focusAppearances ? ((focusWins / focusAppearances) * 100).toFixed(1) : 'N/A';
+        const focusAvgDmg = focusAppearances ? Math.round(focusDmgSum / focusAppearances) : 0;
+        const focusAvgTaken = focusAppearances ? Math.round(focusTakenSum / focusAppearances) : 0;
+        const focusAvgHs = focusAppearances ? Math.round(focusHsSum / focusAppearances) : 0;
+
+        const dmgRatio = avgEDealt > 0 ? (avgPDealt / avgEDealt).toFixed(2) : '1.00';
+        const effectivenessScore = Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              (endedBattles.length ? (wins / endedBattles.length) * 55 : 27.5) +
+                Math.min(30, Number(dmgRatio) * 18) +
+                (focusAppearances && focusWins / focusAppearances >= 0.5 ? 15 : focusAppearances ? 6 : 10)
+            )
+          )
+        );
+
+        const effectivenessVerdict =
+          effectivenessScore >= 75
+            ? 'Strong / High Role Effectiveness'
+            : effectivenessScore >= 50
+            ? 'Balanced / Viable Role Effectiveness'
+            : 'Underperforming / Needs Tuning or Synergy';
+
+        const teammatePull = focusTpl ? summarizeTeammatePull(allBattles, focusTpl.id) : [];
+        const teammatePullLine = focusTpl
+          ? teammatePull.length
+            ? `Teammate Pull (${focusTpl.name}) -> ${teammatePull
+                .slice(0, 8)
+                .map((m) => `${m.name}: ${m.battles}/${total} (${m.winRatePct}% WR, ${m.avgRatio}x)`)
+                .join(' | ')}`
+            : `Teammate Pull (${focusTpl.name}) -> No co-teammates recorded`
+          : null;
+
+        const llmBlock = [
+          '=== BENCHMARK EXECUTIVE SUMMARY (LLM READABLE) ===',
+          `Total Battles: ${total} | Completed: ${endedBattles.length} | Player Wins: ${wins} | Win Rate: ${winRatePct}%`,
+          `Effectiveness Score: ${effectivenessScore}/100 (${effectivenessVerdict}) | P/E Avg DMG Ratio: ${dmgRatio}`,
+          `Player Avg / Battle -> Dealt: ${avgPDealt} | Taken: ${avgPTaken} | Heal/Shield: ${avgPHealShield} | Zone Magic Amp: ${avgPZoneAmp} | Zone TP Granted: ${avgPZoneTp}`,
+          focusTpl
+            ? `Selected Focus Unit: ${focusTpl.name} (${focusTpl.id}, Role: ${focusRole}) -> Appearances: ${focusAppearances}/${total}, Win Rate: ${focusWinRate}%, Avg DMG: ${focusAvgDmg}, Avg Taken: ${focusAvgTaken}, Avg H/S: ${focusAvgHs}`
+            : 'Selected Focus Unit: None (Auto-drafted 4v4 squads)',
+          ...(teammatePullLine ? [teammatePullLine] : []),
+        ].join('\n');
+
+        return {
+          total,
+          endedCount: endedBattles.length,
+          wins,
+          winRatePct,
+          avgPDealt,
+          avgPTaken,
+          avgPHealShield,
+          focusTpl,
+          focusRole,
+          focusAppearances,
+          focusWinRate,
+          focusAvgDmg,
+          effectivenessScore,
+          effectivenessVerdict,
+          llmBlock,
+        };
+      }
+
+      function openResults() {
+        const summary = buildBenchmarkSummary(battles);
+        const overviewCards = `
+          <div class="sm:col-span-3 p-3.5 rounded-xl bg-slate-950 border border-amber-400/40 text-xs space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 font-bold">
+              <span class="text-amber-300 uppercase tracking-wider">Benchmark Summary (${summary.total} Battles)</span>
+              <span class="text-emerald-300 font-mono-num">Win Rate: ${summary.winRatePct}% (${summary.wins}/${summary.endedCount} ended) · Effectiveness: ${summary.effectivenessScore}/100</span>
+            </div>
+            <div class="text-[11px] text-slate-200 font-mono-num">
+              Verdict: ${summary.effectivenessVerdict} · Avg Player Dealt: ${summary.avgPDealt} · Avg Taken: ${summary.avgPTaken} · Avg H/S: ${summary.avgPHealShield}
+            </div>
+            <div class="text-[11px] text-sky-300 font-mono-num">
+              ${
+                summary.focusTpl
+                  ? `Focus Unit (${summary.focusTpl.name} · ${summary.focusRole}): ${summary.focusAppearances} battles · WR ${summary.focusWinRate}% · Avg DMG ${summary.focusAvgDmg}`
+                  : 'Focus Unit: None selected (role-balanced random 4v4 drafts)'
+              }
+            </div>
+          </div>
+        `;
+
+        const battleCards = battles
+          .map((b) => {
+            const top = [...b.units].sort((a, z) => z.dmgDealt - a.dmgDealt)[0];
+            const pDealt = sumSideMetric(b, 'player', 'dmgDealt');
+            const pTaken = sumSideMetric(b, 'player', 'dmgTaken');
+            const pHealShield = sumSideMetric(b, 'player', 'healDone') + sumSideMetric(b, 'player', 'shieldGiven');
+
+            const eDealt = sumSideMetric(b, 'enemy', 'dmgDealt');
+            const eTaken = sumSideMetric(b, 'enemy', 'dmgTaken');
+            const eHealShield = sumSideMetric(b, 'enemy', 'healDone') + sumSideMetric(b, 'enemy', 'shieldGiven');
+
+            return `
+              <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1.5">
+                <div class="flex items-center justify-between font-bold">
+                  <span class="text-amber-300">Arena #${b.id} (${fmtClock(b.elapsed)})</span>
+                  <span class="${b.won ? 'text-emerald-300' : 'text-rose-300'}">${b.outcomeText}</span>
+                </div>
+                <div class="text-[11px] text-emerald-300/90 font-mono-num">
+                  P: Dealt ${Math.round(pDealt)} · Taken ${Math.round(pTaken)} · H/S ${Math.round(pHealShield)}
+                </div>
+                <div class="text-[11px] text-rose-300/90 font-mono-num">
+                  E: Dealt ${Math.round(eDealt)} · Taken ${Math.round(eTaken)} · H/S ${Math.round(eHealShield)}
+                </div>
+                <div class="text-[11px] text-slate-400">
+                  Top DMG: <span class="text-slate-200">${top ? top.name : '-'}</span> (${Math.round(top ? top.dmgDealt : 0)})
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        resultSummaryEl.innerHTML = overviewCards + battleCards;
+        const statsSection = battles.length ? `\n\n${battles.map(formatBattleStatsBlock).join('\n\n')}` : '';
+        const logBody = allLogs.length ? allLogs.join('\n') : 'No combat logs yet.';
+        resultLogsEl.textContent = `${summary.llmBlock}\n\n${logBody}${statsSection}`;
+        resultModal.classList.remove('hidden');
+      }
+      pauseBtn.addEventListener('click', () => {
+        paused = !paused;
+        pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      });
+      speedBtn.addEventListener('click', () => {
+        speedIdx = (speedIdx + 1) % speeds.length;
+        speedBtn.textContent = `${speeds[speedIdx]}x`;
+      });
+      document.getElementById('sim9-restart-btn').addEventListener('click', startNine);
+      document.getElementById('sim9-clear-btn').addEventListener('click', () => {
+        allLogs = [];
+        logEl.innerHTML = '';
+        countEl.textContent = '0';
+      });
+      const copyBtn = document.getElementById('sim9-copy-btn');
+      const downloadResultsBtn = document.getElementById('sim9-download-results-btn');
+
+      function setCopyButtonFeedback(label) {
+        if (!copyBtn) return;
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = label;
+        setTimeout(() => {
+          copyBtn.textContent = prev || 'Copy (.TXT)';
+        }, 1200);
+      }
+
+      function buildFullExportPayload() {
+        const summary = battles.length ? buildBenchmarkSummary(battles) : null;
+        const statsSection = battles.length ? `\n\n${battles.map(formatBattleStatsBlock).join('\n\n')}` : '';
+        const logBody = allLogs.length
+          ? allLogs.join('\n')
+          : Array.from(logEl?.children || [])
+              .map((el) => el.textContent || '')
+              .filter(Boolean)
+              .join('\n');
+        if (summary) {
+          return `${summary.llmBlock}\n\n${logBody || 'No combat logs yet.'}${statsSection}`;
+        }
+        return logBody;
+      }
+
+      function getFocusFilenameSlug() {
+        const roster = getRealRoster();
+        const pinnedIds = Array.isArray(cfg.selectedIds) ? cfg.selectedIds : [];
+        const focusTpl = pinnedIds.length ? roster.find((u) => u.id === pinnedIds[0]) : null;
+        const rawName = focusTpl?.name || focusTpl?.id || 'all-squads';
+        return String(rawName)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'all-squads';
+      }
+
+      function downloadTextFile(text, filenamePrefix = 'aetherion-sim75-logs') {
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const focusSlug = getFocusFilenameSlug();
+        link.href = url;
+        link.download = `${filenamePrefix}-${focusSlug}-${stamp}.txt`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function copyTextToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopyText(text));
+        }
+        return Promise.resolve(fallbackCopyText(text));
+      }
+
+      function fallbackCopyText(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (_) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      copyBtn?.addEventListener('click', () => {
+        const payload = buildFullExportPayload();
+        if (!payload) {
+          setCopyButtonFeedback('Empty');
+          return;
+        }
+        downloadTextFile(payload, 'aetherion-sim75-logs');
+        copyTextToClipboard(payload).catch(() => {});
+        setCopyButtonFeedback('Saved .TXT!');
+      });
+
+      downloadResultsBtn?.addEventListener('click', () => {
+        const payload = buildFullExportPayload();
+        if (!payload) return;
+        downloadTextFile(payload, 'aetherion-sim75-benchmark');
+      });
+      document.getElementById('sim9-results-btn').addEventListener('click', openResults);
+      document.getElementById('sim9-close-results-btn').addEventListener('click', () => {
+        resultModal.classList.add('hidden');
+      });
+      document.getElementById('sim9-fs-close-btn').addEventListener('click', () => {
+        fsModal.classList.add('hidden');
+        fullscreenId = null;
+      });
+      document.getElementById('sim9-fs-prev-btn').addEventListener('click', () => {
+        if (fullscreenId === null) return;
+        fullscreenId = fullscreenId <= 1 ? 9 : fullscreenId - 1;
+        renderFullscreenContent();
+      });
+      document.getElementById('sim9-fs-next-btn').addEventListener('click', () => {
+        if (fullscreenId === null) return;
+        fullscreenId = fullscreenId >= 9 ? 1 : fullscreenId + 1;
+        renderFullscreenContent();
+      });
+
+      let last = performance.now();
+      let drawAccum = 0;
+      function frame(now) {
+        const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+        last = now;
+        if (!paused) {
+          const stepDt = dt * speeds[speedIdx];
+          for (const b of battles) stepArena(b, stepDt);
+        }
+        drawAccum += dt;
+        if (drawAccum >= 0.14) {
+          drawAccum = 0;
+          renderGrid();
+        }
+        requestAnimationFrame(frame);
+      }
+
+      startNine();
+      window.addEventListener('load', () => {
+        if (!battles.length) startNine();
+      });
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

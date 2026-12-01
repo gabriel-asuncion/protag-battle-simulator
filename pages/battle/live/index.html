@@ -59,22 +59,29 @@
         <div id="result-lineup-strip" class="mt-4 flex flex-wrap items-end justify-center gap-4 sm:gap-8"></div>
         <div id="result-damage-summary" class="mt-4 w-full max-w-xl bg-slate-950/85 border border-slate-700/80 rounded-2xl p-3 sm:p-4 text-left shadow-2xl pointer-events-auto"></div>
       </div>
-      <div class="flex items-center justify-center sm:justify-end gap-3 pb-1">
-        <a href="../" id="overlay-draft-btn" class="px-5 py-2.5 rounded-xl font-bold text-sm bg-slate-900/95 hover:bg-slate-800 text-sky-200 border border-sky-300/40 shadow-lg transition">Draft Squad</a>
+      <div class="flex items-center justify-center sm:justify-end gap-3 pb-1">        <a href="../" id="overlay-draft-btn" class="px-5 py-2.5 rounded-xl font-bold text-sm bg-slate-900/95 hover:bg-slate-800 text-sky-200 border border-sky-300/40 shadow-lg transition">Draft Squad</a>
         <button id="overlay-restart-btn" class="pcrd-next-btn px-7 py-2.5 rounded-xl font-extrabold text-sm text-white shadow-xl hover:brightness-105 active:scale-95 transition">Replay</button>
-      </div>
-    </div>
+        <button id="overlay-next-round-btn" type="button" class="hidden px-6 py-2.5 rounded-xl font-extrabold text-sm bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-xl transition active:scale-95">Next Round</button>
+      </div>    </div>
 
-    <div class="relative z-20 px-3 sm:px-6 pb-2 pt-1 flex items-end justify-between gap-2 sm:gap-4 pointer-events-none">
-      <div class="flex-1 flex justify-center sm:justify-start lg:justify-center pointer-events-auto">
-        <div id="ub-deck" class="flex items-end justify-center gap-2 sm:gap-3.5 max-w-full overflow-x-auto px-1 py-1"></div>
+    <div class="relative z-20 px-3 sm:px-6 pb-2 pt-1 flex flex-col gap-2 pointer-events-none">
+      <div id="replay-timeline-bar" class="hidden mx-auto w-full max-w-2xl px-3.5 py-2 rounded-2xl bg-slate-950/92 border border-sky-400/40 shadow-2xl pointer-events-auto flex flex-col sm:flex-row items-center gap-2.5">
+        <button id="replay-timeline-play-btn" type="button" class="px-3 py-1 rounded-lg text-xs font-extrabold bg-sky-500 text-slate-950 hover:bg-sky-400 transition shrink-0">Pause</button>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="replay-timeline-prev-btn" type="button" title="Previous log / snapshot" class="px-2 py-1 rounded-lg text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-400/30 transition">&lt;</button>
+          <button id="replay-timeline-next-btn" type="button" title="Next log / snapshot" class="px-2 py-1 rounded-lg text-xs font-extrabold bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-400/30 transition">&gt;</button>
+        </div>
+        <input id="replay-timeline-slider" type="range" min="0" max="0" value="0" class="flex-1 accent-sky-400 cursor-pointer" />
+        <span id="replay-timeline-label" class="text-[11px] font-mono-num text-sky-200 whitespace-nowrap">Action 1/1</span>
+      </div>      <div class="w-full flex items-end justify-between gap-2 sm:gap-4">
+        <div class="flex-1 flex justify-center sm:justify-start lg:justify-center pointer-events-auto">
+          <div id="ub-deck" class="flex items-end justify-center gap-2 sm:gap-3.5 max-w-full overflow-x-auto px-1 py-1"></div>
+        </div>
+        <div class="flex flex-col items-center gap-2 shrink-0 pointer-events-auto">
+          <button id="auto-ub-btn" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-extrabold text-[11px] sm:text-xs tracking-wide flex items-center justify-center shadow-xl transition active:scale-95">AUTO</button>
+          <button id="speed-cycle-btn" title="Cycle battle speed (0.5x / 1x / 2x / 3x)" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-mono-num font-extrabold text-xs sm:text-sm flex items-center justify-center shadow-xl transition active:scale-95">1x</button>
+        </div>
       </div>
-      <div class="flex flex-col items-center gap-2 shrink-0 pointer-events-auto">
-        <button id="auto-ub-btn" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-extrabold text-[11px] sm:text-xs tracking-wide flex items-center justify-center shadow-xl transition active:scale-95">AUTO</button>
-        <button id="speed-cycle-btn" title="Cycle battle speed (0.5x / 1x / 2x / 3x)" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-mono-num font-extrabold text-xs sm:text-sm flex items-center justify-center shadow-xl transition active:scale-95">1x</button>
-      </div>
-    </div>
-
     <nav aria-label="Primary Navigation" class="relative z-20 pb-3 px-3 flex justify-center pointer-events-auto">
       <div class="pcrd-bottom-nav-dock rounded-full px-2 sm:px-3 py-1 flex items-center gap-1 sm:gap-2 max-w-full overflow-x-auto">
         <a href="../../../index.html" data-page="lobby" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Home</a>
@@ -117,9 +124,11 @@
         <div class="bg-slate-950/75 border border-slate-800 rounded-2xl p-3.5">
           <div class="flex items-center justify-between mb-2">
             <span class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Combat Log</span>
-            <button id="clear-log-btn" class="text-[11px] text-slate-400 hover:text-slate-200">Clear</button>
-          </div>
-          <div id="battle-log" class="max-h-36 overflow-y-auto space-y-1 text-[11px] font-mono-num pr-1"></div>
+            <div class="flex items-center gap-2">
+              <button id="copy-log-btn" type="button" class="text-[11px] text-amber-300 hover:text-amber-200">Copy Logs</button>
+              <button id="clear-log-btn" type="button" class="text-[11px] text-slate-400 hover:text-slate-200">Clear</button>
+            </div>
+          </div>          <div id="battle-log" class="max-h-36 overflow-y-auto space-y-1 text-[11px] font-mono-num pr-1"></div>
         </div>
       </div>
     </div>
@@ -148,8 +157,7 @@
   <script src="../../../js/roster/orin_pyrecaster/orin_pyrecaster.js"></script>
   <script src="../../../js/roster/plume/plume.js"></script>
   <script src="../../../js/roster/rino_ikeda/rino_ikeda.js"></script>  <script src="../../../js/roster/seraphina_dawnblade/seraphina_dawnblade.js"></script>
-  <script src="../../../js/roster/serena/serena.js"></script>  <script src="../../../js/roster/sylas_sunweaver/sylas_sunweaver.js"></script>
-  <script src="../../../js/roster/sylvia_frostbow/sylvia_frostbow.js"></script>
+  <script src="../../../js/roster/serena/serena.js"></script>  <script src="../../../js/roster/fanggyi/fanggyi.js"></script>  <script src="../../../js/roster/sylas_sunweaver/sylas_sunweaver.js"></script>  <script src="../../../js/roster/sylvia_frostbow/sylvia_frostbow.js"></script>
   <script src="../../../js/roster/talia_dewsong/talia_dewsong.js"></script>
   <script src="../../../js/roster/tamaki/tamaki.js"></script>
   <script src="../../../js/roster/training_dummy/training_dummy.js"></script>

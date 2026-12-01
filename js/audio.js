@@ -33,10 +33,10 @@ const sfxState = {
   ubVoiceVolume: 1.0,
   lobbyBgmVolume: 0.35,
   battleBgmVolume: 0.16,
-  globalSkillVoCooldownMs: 1650,
-  unitSkillVoCooldownMs: 5500,
-  playerSkillVoChance: 0.68,
-  enemySkillVoChance: 0.30,
+  globalSkillVoCooldownMs: 450,
+  unitSkillVoCooldownMs: 1800,
+  playerSkillVoChance: 0.9,
+  enemySkillVoChance: 0.65,
   missingUrls: new Set(),
   activeVoice: null, // { audio, priority, unitKey, fadeTimer }
   lastGlobalSkillVoAt: 0,
@@ -46,7 +46,6 @@ const sfxState = {
   bgmTrackUrl: null,
   lastBattleTrackIndex: -1,
 };
-
 function getBgmCandidateUrls(filename) {
   const routePrefix = getVoiceRoutePrefix();
   return [
@@ -240,8 +239,11 @@ function hasPlayerSkillWindupInProgress(excludeUid) {
 function canTriggerVoice(unit, priority, isUb) {
   if (isUb) return true;
 
-  // Never interrupt an active voice line with a regular skill
-  if (sfxState.activeVoice) return false;
+  // Allow regular skill VO if current voice is a lower-priority skill line that can be replaced smoothly,
+  // but never interrupt an active Union Burst voice line
+  if (sfxState.activeVoice && sfxState.activeVoice.priority >= VOICE_PRIORITY.UNION_BURST) {
+    return false;
+  }
 
   const now = performance.now();
   if (now - sfxState.lastGlobalSkillVoAt < sfxState.globalSkillVoCooldownMs) {
@@ -266,7 +268,6 @@ function canTriggerVoice(unit, priority, isUb) {
 
   return Math.random() <= chance;
 }
-
 function playSfxCandidates(candidates, volume, index = 0) {
   if (!sfxState.enabled || index >= candidates.length) return;
 
@@ -306,11 +307,10 @@ function playVoiceCandidates(candidates, volume, meta, index = 0) {
   audio.volume = Math.max(0, Math.min(1, volume));
   audio.playbackRate = meta.playbackRate || 1.0;
 
-  // Fade out any lower/previous voice cleanly when a UB takes over
+  // Override any ongoing voice line immediately when a UB triggers, or replace a regular skill VO cleanly
   if (sfxState.activeVoice && sfxState.activeVoice.audio !== audio) {
-    stopActiveVoice(false);
+    stopActiveVoice(Boolean(meta && meta.isUb));
   }
-
   const entry = {
     audio,
     priority: meta.priority,

@@ -197,15 +197,42 @@ function renderWindupSpeechBubbles() {
   });
 }
 
+function formatBattleLogsText() {
+  if (!battle || !Array.isArray(battle.logs) || !battle.logs.length) return '';
+  return [...battle.logs]
+    .reverse()
+    .map((entry) => `[${entry.time}] ${entry.message}`)
+    .join('\n');
+}
+
+async function copyBattleLogsToClipboard() {
+  const text = formatBattleLogsText();
+  if (!text) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(textarea);
+  return ok;
+}
+
 function addLog(category, message) {
-  const secElapsed = BATTLE_DURATION_SEC - Math.ceil(battle.timeRemaining);
+  if (!battle) return;
+  if (!Array.isArray(battle.logs)) battle.logs = [];
+  const secElapsed = Math.max(0, Math.floor(Number(battle.elapsedSec) || 0));
   const mins = String(Math.floor(secElapsed / 60)).padStart(2, '0');
   const secs = String(secElapsed % 60).padStart(2, '0');
   battle.logs.unshift({ category, time: `${mins}:${secs}`, message });
-  if (battle.logs.length > 120) battle.logs.pop();
   renderBattleLog();
 }
-
 function getUnifiedActionBarPct(unit) {
   if (!unit.alive) return 0;
   if (unit.actionPhase === 'IDLE') {
@@ -807,6 +834,7 @@ function renderArena() {
     const statusIconsHtml = u.alive ? renderStatusIconsHtml(u.buffs, u.debuffs) : '';
 
     const hasGsStance = Boolean(u.alive && u.gsEquipped);
+    const hasFortressStance = Boolean(u.alive && u.fortressActive);
     const gsFocusRemaining = hasGsStance ? Math.max(0, u.gsSkillFocusTimer || 0) : 0;
     const gsFocusDur = Math.max(0.1, u.gsSkillFocusDuration || 0.58);
     const gsFocusRatio = hasGsStance ? Math.max(0, Math.min(1, gsFocusRemaining / gsFocusDur)) : 0;
@@ -820,8 +848,9 @@ function renderArena() {
     }
     const gsBadgeHtml = hasGsStance
       ? `<div class="gs-stance-pill mb-0.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-amber-100 shadow-lg pointer-events-none">⚔️ GS STANCE</div>`
+      : hasFortressStance
+      ? `<div class="gs-stance-pill mb-0.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-sky-100 shadow-lg pointer-events-none">🏰 FORTRESS MODE</div>`
       : '';
-
     // Borderless close-up chibi character sprite grounded on the stone arena floor
     spriteNode.innerHTML = `
       <div class="chibi-closeup-sprite relative flex flex-col items-center justify-center ${
@@ -918,32 +947,6 @@ function renderArena() {
     const activeTab = window.__tftCombatHudTab;
     const isOpen = window.__tftCombatHudOpen;
 
-    const metricConfig = {
-      dealt: {
-        label: 'Dealt',
-        barClass: 'bg-gradient-to-r from-amber-400 to-rose-500',
-        valClass: 'text-rose-600',
-        getVal: (u) => Number(u?.statsTracked?.damageDealt || 0),
-      },
-      taken: {
-        label: 'Taken',
-        barClass: 'bg-gradient-to-r from-sky-400 to-indigo-500',
-        valClass: 'text-amber-700',
-        getVal: (u) => Number(u?.statsTracked?.damageTaken || 0),
-      },
-      heals: {
-        label: 'Heals',
-        barClass: 'bg-gradient-to-r from-emerald-500 to-teal-400',
-        valClass: 'text-emerald-700',
-        getVal: (u) => Number(u?.statsTracked?.healingDone || 0),
-      },
-    };
-
-    const curCfg = metricConfig[activeTab] || metricConfig.dealt;
-    const allUnits = Array.isArray(battle.units) ? battle.units.filter((u) => u && !u.isSummon) : [];
-    const sortedUnits = [...allUnits].sort((a, b) => curCfg.getVal(b) - curCfg.getVal(a));
-    const maxVal = Math.max(1, ...sortedUnits.map((u) => curCfg.getVal(u)));
-
     const fmtNum = (n) => {
       const v = Math.round(Number(n) || 0);
       if (Math.abs(v) >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
@@ -951,11 +954,73 @@ function renderArena() {
       return v.toLocaleString();
     };
 
+    const getBreakdown = (u, tabKey) => {
+      const st = u?.statsTracked || {};
+      if (tabKey === 'taken') {
+        let phy = Math.round(Number(st.physicalDamageTaken || 0));
+        let mag = Math.round(Number(st.magicalDamageTaken || 0));
+        const totalRaw = Math.round(Number(st.damageTaken || 0));
+        if (phy + mag === 0 && totalRaw > 0) phy = totalRaw;
+        return {
+          total: phy + mag,
+          segments: [
+            { val: phy, barClass: 'bg-gradient-to-r from-sky-400 to-red-500', textClass: 'text-red-700' },
+            { val: mag, barClass: 'bg-gradient-to-r from-sky-400 to-purple-500', textClass: 'text-purple-700' },
+          ],
+        };
+      }
+      if (tabKey === 'heals') {
+        const heal = Math.round(Number(st.healingDone || 0));
+        const allShield = Math.round(Number(st.allShieldGranted ?? st.shieldGranted ?? 0));
+        const phyShield = Math.round(Number(st.physicalShieldGranted || 0));
+        const magShield = Math.round(Number(st.magicalShieldGranted || 0));
+        return {
+          total: heal + allShield + phyShield + magShield,
+          segments: [
+            { val: heal, barClass: 'bg-emerald-500', textClass: 'text-emerald-700' },
+            { val: allShield, barClass: 'bg-slate-400', textClass: 'text-slate-700' },
+            { val: phyShield, barClass: 'bg-red-500', textClass: 'text-red-700' },
+            { val: magShield, barClass: 'bg-purple-500', textClass: 'text-purple-700' },
+          ],
+        };
+      }
+      let phy = Math.round(Number(st.physicalDamageDealt || 0));
+      let mag = Math.round(Number(st.magicalDamageDealt || 0));
+      const totalRaw = Math.round(Number(st.damageDealt || 0));
+      if (phy + mag === 0 && totalRaw > 0) {
+        if (u?.damageType === 'magical') mag = totalRaw;
+        else phy = totalRaw;
+      }
+      return {
+        total: phy + mag,
+        segments: [
+          { val: phy, barClass: 'bg-red-500', textClass: 'text-red-700' },
+          { val: mag, barClass: 'bg-purple-500', textClass: 'text-purple-700' },
+        ],
+      };
+    };
+
+    const resolvedTab = activeTab === 'taken' || activeTab === 'heals' ? activeTab : 'dealt';
+    const allUnits = Array.isArray(battle.units) ? battle.units.filter((u) => u && !u.isSummon) : [];
+    const sortedUnits = [...allUnits].sort((a, b) => getBreakdown(b, resolvedTab).total - getBreakdown(a, resolvedTab).total);
+    const maxVal = Math.max(1, ...sortedUnits.map((u) => getBreakdown(u, resolvedTab).total));
+
     const rowsHtml = sortedUnits
       .map((u) => {
-        const val = curCfg.getVal(u);
-        const pct = Math.max(0, Math.min(100, (val / maxVal) * 100));
+        const bd = getBreakdown(u, resolvedTab);
         const sideDot = u.side === 'player' ? 'border-sky-500' : 'border-rose-500';
+        const barSegmentsHtml = bd.segments
+          .filter((seg) => seg.val > 0)
+          .map((seg) => {
+            const segPct = Math.max(0, Math.min(100, (seg.val / maxVal) * 100));
+            return `<div class="h-full ${seg.barClass} transition-all duration-150" style="width: ${segPct.toFixed(1)}%"></div>`;
+          })
+          .join('');
+        const valTextHtml = bd.segments
+          .filter((seg) => seg.val > 0)
+          .map((seg) => `<span class="${seg.textClass}">${fmtNum(seg.val)}</span>`)
+          .join('<span class="text-slate-400">/</span>');
+
         return `
           <div class="flex items-center gap-2 py-1 px-1.5 rounded-lg bg-slate-50 border border-slate-200 ${!u.alive ? 'opacity-50' : ''}">
             <div class="w-8 h-8 rounded-lg overflow-hidden border ${sideDot} bg-white shrink-0 flex items-center justify-center">
@@ -966,15 +1031,14 @@ function renderArena() {
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-1 text-[10px] leading-tight mb-0.5">
                 <span class="font-bold text-slate-800 truncate">${u.name}</span>
-                <span class="font-extrabold tabular-nums ${curCfg.valClass}">${fmtNum(val)}</span>
+                <span class="font-extrabold tabular-nums whitespace-nowrap">${valTextHtml || `<span class="text-slate-600">0</span>`}</span>
               </div>
-              <div class="w-full h-2 rounded-full bg-slate-200 border border-slate-300 overflow-hidden">
-                <div class="h-full ${curCfg.barClass} transition-all duration-150" style="width: ${pct.toFixed(1)}%"></div>
+              <div class="w-full h-2 rounded-full bg-slate-200 border border-slate-300 overflow-hidden flex">
+                ${barSegmentsHtml}
               </div>
             </div>
           </div>
-        `;
-      })
+        `;      })
       .join('');
 
     hudRoot.innerHTML = `
@@ -1052,8 +1116,10 @@ function renderUbDeck() {
       const tpPct = Math.max(0, Math.min(100, (u.tp / MAX_TP) * 100));
       const actPct = getUnifiedActionBarPct(u);
       const gsActive = Boolean(u.alive && u.gsEquipped);
-      const ready = Boolean(u.ub) && !gsActive && u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
-      const tpBarClass = gsActive
+      const fortressActive = Boolean(u.alive && u.fortressActive);
+      const stanceActive = gsActive || fortressActive;
+      const ready = Boolean(u.ub) && !stanceActive && u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
+      const tpBarClass = stanceActive
         ? 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300 animate-pulse'
         : ready
         ? 'bg-amber-300'
@@ -1068,11 +1134,14 @@ function renderUbDeck() {
       return `
         <div class="flex flex-col items-center gap-1.5 shrink-0">
           <button data-ub-uid="${u.uid}" title="[${idx + 1}] ${u.name} — ${
-            gsActive ? 'Great Sword Equipped (Draining TP)' : u.ub?.name || 'UB Disabled'
+            gsActive
+              ? 'Great Sword Equipped (Draining TP)'
+              : fortressActive
+              ? 'Fortress Mode Active (Draining TP)'
+              : u.ub?.name || 'UB Disabled'
           }" class="pcrd-portrait-card ${
-            gsActive ? 'gs-portrait-active ring-2 ring-orange-400 border-orange-400' : ready ? 'ub-ready cursor-pointer' : 'cursor-pointer'
-          } ${!u.alive ? 'opacity-35 grayscale' : ''} relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex items-center justify-center transition">
-            <div class="pcrd-head-portrait">
+            stanceActive ? 'gs-portrait-active ring-2 ring-orange-400 border-orange-400' : ready ? 'ub-ready cursor-pointer' : 'cursor-pointer'
+          } ${!u.alive ? 'opacity-35 grayscale' : ''} relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex items-center justify-center transition">            <div class="pcrd-head-portrait">
               ${renderCharacterHeadSprite(u)}
             </div>
             ${gsActive ? `<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-red-600 to-amber-500 text-white font-black text-[9px] shadow">GS</span>` : ''}
@@ -1229,10 +1298,11 @@ function renderUnitInspector() {
             ${
               unit.gsEquipped
                 ? `<span class="px-1.5 py-0.5 rounded bg-orange-500/25 border border-orange-400 text-amber-200 text-[9px] font-black uppercase">⚔️ GS Equipped</span>`
+                : unit.fortressActive
+                ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400 text-sky-200 text-[9px] font-black uppercase">🏰 Fortress Mode</span>`
                 : ''
             }
-          </div>
-          <div class="text-[11px] text-slate-400">${unit.title} • <span class="text-amber-300 uppercase">${unit.positionZone}</span></div>
+          </div>          <div class="text-[11px] text-slate-400">${unit.title} • <span class="text-amber-300 uppercase">${unit.positionZone}</span></div>
         </div>      </div>
       <div class="text-right font-mono-num text-[11px]">
         <div class="text-emerald-300 font-bold">${Math.ceil(unit.hp)} / ${unit.maxHp} HP</div>
@@ -1259,8 +1329,8 @@ function renderUnitInspector() {
 function renderBattleLog() {
   const logEl = document.getElementById('battle-log');
   if (!logEl) return;
-  logEl.innerHTML = battle.logs
-    .slice(0, 35)
+  const logs = Array.isArray(battle?.logs) ? battle.logs : [];
+  logEl.innerHTML = logs
     .map(
       (entry) => `
       <div class="leading-snug border-b border-slate-800/50 pb-1 text-slate-300">
@@ -1270,7 +1340,6 @@ function renderBattleLog() {
     )
     .join('');
 }
-
 function computeCharacterPower(c) {
   if (!c || !c.stats) return 0;
   const s = c.stats;

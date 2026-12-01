@@ -6,8 +6,7 @@ const STORAGE_KEY = 'aetherion_crest_shared_state_v1';
 function loadPersistedState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (_) {}
+    if (raw) return JSON.parse(raw);  } catch (_) {}
   return null;
 }
 
@@ -167,9 +166,8 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
     inOpening: Array.isArray(tpl.openingLoop) && tpl.openingLoop.length > 0,
 
     loopIndex: 0,
-    actionGauge: 0,
+    actionGauge: 100,
     atkStacks: 0,
-
     actionPhase: 'IDLE',
     phaseTimer: 0,
     phaseDuration: 0,
@@ -197,12 +195,18 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
 
     statsTracked: {
       damageDealt: 0,
+      physicalDamageDealt: 0,
+      magicalDamageDealt: 0,
       damageTaken: 0,
+      physicalDamageTaken: 0,
+      magicalDamageTaken: 0,
       healingDone: 0,
       shieldGranted: 0,
+      allShieldGranted: 0,
+      physicalShieldGranted: 0,
+      magicalShieldGranted: 0,
       tpGained: 0,
-    },
-  };
+    },  };
 
   for (const p of unit.passives) {
     if (p.type === 'battle_start' && p.buff && p.buff.type) {
@@ -471,8 +475,10 @@ function initBattle(opts = {}) {
     hitstopTimer: 0,
     entranceTimer: autoStart ? 1.15 : 0,
     cutscene: null,
+    replaySnapshots: [],
+    replayMode: false,
+    lastReplayActionCount: 0,
   };
-
   if (!state.selectedUnitId || !units.some((u) => u.uid === state.selectedUnitId)) {
     state.selectedUnitId = units[0]?.uid || null;
   }
@@ -581,8 +587,15 @@ function getEffectiveStats(unit) {
 
   if (Array.isArray(battle.fields)) {
     for (const f of battle.fields) {
-      if (f && f.kind === 'jhita_pirate_zone' && f.side === unit.side) {
+      if (f && f.kind === 'fanggyi_fortress_zone' && f.side === unit.side) {
         const centerX = typeof f.x === 'number' ? f.x : 0;
+        const zoneRange = f.range ?? 350;
+        if (Math.abs((unit.posX ?? 0) - centerX) <= zoneRange) {
+          pdefMult += Number(f.pdefPct ?? 0.24);
+          mdefMult += Number(f.mdefPct ?? 0.24);
+        }
+      }
+      if (f && f.kind === 'jhita_pirate_zone' && f.side === unit.side) {        const centerX = typeof f.x === 'number' ? f.x : 0;
         const dist = Math.abs((unit.posX ?? 0) - centerX);
         if (dist <= (f.range ?? 200)) {
           patkMult += f.patkPct ?? 0;
@@ -1442,9 +1455,9 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   );
 
   const absorbed = absorbShieldDamage(defender, damageType, mitigatedDmg);
+  const blockedDmg = Math.max(0, Math.min(mitigatedDmg, Math.round(Number(absorbed) || 0)));
   const finalDmg = Math.max(0, mitigatedDmg - absorbed);
-  if (absorbed > 0 && damageType === 'magical' && defender.alive) {
-    const convertRatio = defender.ub?.magicAbsorbToHpRecRatio ?? 0.50;
+  if (absorbed > 0 && damageType === 'magical' && defender.alive) {    const convertRatio = defender.ub?.magicAbsorbToHpRecRatio ?? 0.50;
     const convertDur = defender.ub?.magicAbsorbConvertDur ?? 15;
     if (convertRatio > 0) {
       const recBonus = Math.round(absorbed * convertRatio);
@@ -1457,10 +1470,18 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
 
   defender.hp = Math.max(0, defender.hp - finalDmg);
   attacker.statsTracked.damageDealt += finalDmg;
-  defender.statsTracked.damageTaken += mitigatedDmg;
-
-  if (finalDmg > 0 && attacker.alive) {
-    const hpReduceRate = attacker.hp_reduce_rate ?? attacker.hpReduceRate ?? 0;
+  if (damageType === 'magical') {
+    attacker.statsTracked.magicalDamageDealt = (attacker.statsTracked.magicalDamageDealt || 0) + finalDmg;
+    defender.statsTracked.magicalDamageTaken = (defender.statsTracked.magicalDamageTaken || 0) + mitigatedDmg;
+  } else {
+    attacker.statsTracked.physicalDamageDealt = (attacker.statsTracked.physicalDamageDealt || 0) + finalDmg;
+    defender.statsTracked.physicalDamageTaken = (defender.statsTracked.physicalDamageTaken || 0) + mitigatedDmg;
+  }
+  defender.statsTracked.damageTaken += mitigatedDmg;  const isUbHit = Boolean(options.isUb ?? (attacker?.queuedAction?.kind === 'ub'));
+  const isAutoHit = Boolean(options.isBasicAttack ?? (attacker?.lastExecutedStepKey === 'auto'));
+  if (!options.skipFollowUp && finalDmg > 0 && typeof triggerFanggyiFollowUpAutoOnTargets === 'function') {
+    triggerFanggyiFollowUpAutoOnTargets(attacker, [defender], isUbHit, isAutoHit);
+  }  if (finalDmg > 0 && attacker.alive) {    const hpReduceRate = attacker.hp_reduce_rate ?? attacker.hpReduceRate ?? 0;
     const modeLifestealMod = getModeLifestealModifier();
     if (hpReduceRate > 0 && modeLifestealMod > 0) {
       const targetLevel = defender.level ?? defender.unitLevel ?? 1;
@@ -1493,17 +1514,30 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   if (options.ccType) {
     applyCcDebuff(defender, options.ccType, options.ccDuration ?? 1.2, attacker.name);
   }
-  if (isCrit) {
-    spawnPopup(defender, 'CRITICAL', 'pcrd-num-crit-label text-sm sm:text-base', -36);
-    spawnPopup(defender, `${dmg}`, 'pcrd-num-crit-val font-mono-num text-3xl sm:text-4xl', -8);
-  } else if (damageType === 'magical') {
-    spawnPopup(defender, `${dmg}`, 'pcrd-num-magic font-mono-num text-2xl sm:text-3xl', -10);
-  } else {
-    spawnPopup(defender, `${dmg}`, 'pcrd-num-phys font-mono-num text-2xl sm:text-3xl', -10);
+  const popupPrefix = options.popupPrefix ? `${options.popupPrefix} ` : '';
+  const hitDisplayLabel = blockedDmg > 0 && finalDmg === 0 ? `BLOCKED ${blockedDmg}` : `${popupPrefix}${dmg}`;
+  if (blockedDmg > 0 && finalDmg > 0) {
+    spawnPopup(defender, `BLOCKED ${blockedDmg}`, 'text-slate-200 font-extrabold text-xs tracking-wide', -34);
   }
-
-  if (finalDmg > 0 && defender.hp > 0) {
-    const effMaxHp = Math.max(1, defender.effectiveMaxHp || defender.maxHp);
+  if (options.followUpLabel) {
+    spawnPopup(defender, options.followUpLabel, 'text-amber-300 font-extrabold text-xs tracking-wide', -22);
+    spawnPopup(
+      defender,
+      blockedDmg > 0 && finalDmg === 0 ? `BLOCKED ${blockedDmg}` : `FOLLOW-UP ${dmg}`,
+      'text-amber-200 font-extrabold text-xl sm:text-2xl',
+      -6
+    );
+  } else if (isCrit) {
+    spawnPopup(defender, 'CRITICAL', 'pcrd-num-crit-label text-sm sm:text-base', -22);
+    spawnPopup(defender, hitDisplayLabel, 'pcrd-num-crit-val font-mono-num text-3xl sm:text-4xl', -4);
+  } else if (blockedDmg > 0 && finalDmg === 0) {
+    spawnPopup(defender, hitDisplayLabel, 'text-slate-200 font-extrabold text-lg sm:text-xl drop-shadow', -10);
+  } else if (damageType === 'magical') {
+    spawnPopup(defender, `${popupPrefix}${dmg}`, 'pcrd-num-magic font-mono-num text-2xl sm:text-3xl', -10);
+  } else {
+    spawnPopup(defender, `${popupPrefix}${dmg}`, 'pcrd-num-phys font-mono-num text-2xl sm:text-3xl', -10);
+  }
+  if (finalDmg > 0 && defender.hp > 0) {    const effMaxHp = Math.max(1, defender.effectiveMaxHp || defender.maxHp);
     const rankLevelMult = Math.max(0.7, defender.rankLevelMultiplier ?? 1.0);
     const rawDamageTp = BASE_DAMAGE_TP_FACTOR * (finalDmg / effMaxHp);
     gainTp(defender, rawDamageTp, false, rankLevelMult);
@@ -1541,9 +1575,45 @@ function healUnit(healer, target, rawHealAmount, label = 'Heal') {
   }
   return actualHeal;
 }
+function syncShieldBuffOnUnit(unit, shieldEntry) {
+  if (!unit || !shieldEntry) return;
+  if (!Array.isArray(unit.buffs)) unit.buffs = [];
+  const existingBuff = unit.buffs.find((b) => b.type === 'shield' && b.shieldKey === shieldEntry.key);
+  if (shieldEntry.amount <= 0 || shieldEntry.remaining <= 0) {
+    if (existingBuff) {
+      unit.buffs = unit.buffs.filter((b) => b !== existingBuff);
+    }
+    return;
+  }
+  if (existingBuff) {
+    existingBuff.val = shieldEntry.amount;
+    existingBuff.remaining = shieldEntry.remaining;
+    existingBuff.shieldType = shieldEntry.type;
+  } else {
+    unit.buffs.push({
+      type: 'shield',
+      shieldKey: shieldEntry.key,
+      shieldType: shieldEntry.type,
+      val: shieldEntry.amount,
+      remaining: shieldEntry.remaining,
+    });
+  }
+}
+
+function dispelShieldBuffEntry(unit, buffEntry) {
+  if (!unit || !buffEntry || buffEntry.type !== 'shield') return;
+  if (Array.isArray(unit.shieldEntries)) {
+    unit.shieldEntries = unit.shieldEntries.filter((s) => s.key !== buffEntry.shieldKey);
+  }
+  if (Array.isArray(unit.buffs)) {
+    unit.buffs = unit.buffs.filter((b) => b !== buffEntry);
+  }
+  syncUnitShieldTotals(unit);
+}
+
 function syncUnitShieldTotals(unit) {
   if (!unit) return;
-  const entries = unit.shieldEntries || [];
+  const entries = Array.isArray(unit.shieldEntries) ? unit.shieldEntries : [];
   let universal = 0;
   let magic = 0;
   let physical = 0;
@@ -1552,6 +1622,11 @@ function syncUnitShieldTotals(unit) {
     if (s.type === 'magic') magic += s.amount;
     else if (s.type === 'physical') physical += s.amount;
     else universal += s.amount;
+    syncShieldBuffOnUnit(unit, s);
+  }
+  if (Array.isArray(unit.buffs)) {
+    const activeKeys = new Set(entries.filter((s) => s.amount > 0 && s.remaining > 0).map((s) => s.key));
+    unit.buffs = unit.buffs.filter((b) => b.type !== 'shield' || activeKeys.has(b.shieldKey));
   }
   unit.shield = Math.round(universal);
   unit.magicShield = Math.round(magic);
@@ -1615,7 +1690,6 @@ function applyTypedShield(caster, target, type, amount, sourceKey = 'default', d
   caster.statsTracked.shieldGranted += finalShield;
   return finalShield;
 }
-
 function grantShield(caster, target, amount, sourceKey = 'skill_shield', durationSec = 14) {
   const finalShield = applyTypedShield(caster, target, 'universal', amount, sourceKey, durationSec);
   if (finalShield > 0) {
@@ -1653,9 +1727,8 @@ function isUbSequenceLocked() {
 
 function triggerUnionBurst(unit) {
   if (!battle.running || battle.ended || !unit || !unit.alive || unit.isSummon || !unit.ub) return;
-  if (isGsEquipped(unit)) return;
-  if (unit.tp < MAX_TP) return;  if (unit.actionPhase === 'WINDUP' && unit.queuedAction?.kind === 'ub') return;
-  if (isUbSequenceLocked()) return;
+  if (isGsEquipped(unit) || unit.fortressActive) return;
+  if (unit.tp < MAX_TP) return;  if (unit.actionPhase === 'WINDUP' && unit.queuedAction?.kind === 'ub') return;  if (isUbSequenceLocked()) return;
 
   if (isUnitIncapacitated(unit) || isUnitSilenced(unit) || isUnitCharmed(unit)) {
     spawnPopup(
@@ -1738,7 +1811,15 @@ function forceTriggerUnitUb(unit) {
   if (!unit.alive || !battle.running) return;
 
   let stepKey = null;
-  if (isGsEquipped(unit)) {
+  if (unit.fortressActive) {
+    const activeFortressLoop = Array.isArray(unit.fortressLoop) && unit.fortressLoop.length > 0
+      ? unit.fortressLoop
+      : Array.isArray(unit.ub?.fortressLoop) && unit.ub.fortressLoop.length > 0
+      ? unit.ub.fortressLoop
+      : ['skill2', 'auto', 'skill1'];
+    stepKey = activeFortressLoop[unit.fortressLoopIndex % activeFortressLoop.length];
+    unit.fortressLoopIndex = ((unit.fortressLoopIndex || 0) + 1) % activeFortressLoop.length;
+  } else if (isGsEquipped(unit)) {
     const activeGsLoop = Array.isArray(unit.gsLoop) && unit.gsLoop.length > 0
       ? unit.gsLoop
       : Array.isArray(unit.ub?.gsLoop) && unit.ub.gsLoop.length > 0
@@ -1784,10 +1865,9 @@ function forceTriggerUnitUb(unit) {
   unit.phaseDuration = windupSec;
   unit.activeAnimKey = resolvedKey;
   unit.animProgress = 0;
+  recordReplayActionSnapshot(`${unit.name}: ${skillDef.name}`);
   const isSkill = resolvedKey !== 'auto';
-  const showBubble = isSkill || Math.random() < 0.025;
-  if (showBubble) {
-    const bubbleLinger = isSkill ? windupSec + followThroughSec + 0.85 : windupSec + 0.55;
+  const showBubble = isSkill || Math.random() < 0.025;  if (showBubble) {    const bubbleLinger = isSkill ? windupSec + followThroughSec + 0.85 : windupSec + 0.55;
     unit.speechBubble = {
       text: skillDef.callout || skillDef.name,
       isUb: false,
@@ -1840,6 +1920,163 @@ function forceTriggerUnitUb(unit) {
   renderAllUI();
   }
 
+  function cloneReplayUnitState(u) {
+    return {
+      uid: u.uid,
+      templateId: u.templateId,
+      name: u.name,
+      side: u.side,
+      alive: u.alive,
+      hp: u.hp,
+      maxHp: u.maxHp,
+      tp: u.tp,
+      posX: u.posX,
+      visualX: u.visualX,
+      facingDir: u.facingDir,
+      inOpening: u.inOpening,
+      loopIndex: u.loopIndex,
+      gsEquipped: u.gsEquipped,
+      gsLoopIndex: u.gsLoopIndex,
+      actionGauge: u.actionGauge,
+      atkStacks: u.atkStacks,
+      actionPhase: u.actionPhase,
+      phaseTimer: u.phaseTimer,
+      phaseDuration: u.phaseDuration,
+      activeAnimKey: u.activeAnimKey,
+      animProgress: u.animProgress,
+      animState: u.animState,
+      animTimer: u.animTimer,
+      queuedAction: u.queuedAction
+        ? {
+            kind: u.queuedAction.kind,
+            stepKey: u.queuedAction.stepKey,
+            skillDef: u.queuedAction.skillDef,
+            label: u.queuedAction.label,
+            callout: u.queuedAction.callout,
+            windupSec: u.queuedAction.windupSec,
+            followThroughSec: u.queuedAction.followThroughSec,
+          }
+        : null,
+      speechBubble: u.speechBubble ? { ...u.speechBubble } : null,
+      buffs: Array.isArray(u.buffs) ? u.buffs.map((b) => ({ ...b })) : [],
+      debuffs: Array.isArray(u.debuffs) ? u.debuffs.map((d) => ({ ...d })) : [],
+      statsTracked: u.statsTracked ? { ...u.statsTracked } : {},
+    };
+  }
+
+  function recordReplayActionSnapshot(label = 'Action') {
+    if (!battle || !Array.isArray(battle.units)) return;
+    if (!Array.isArray(battle.replaySnapshots)) battle.replaySnapshots = [];
+    battle.replaySnapshots.push({
+      index: battle.replaySnapshots.length,
+      label,
+      elapsedSec: Number((battle.elapsedSec || 0).toFixed(2)),
+      timeRemaining: Number((battle.timeRemaining || 0).toFixed(2)),
+      units: battle.units.map(cloneReplayUnitState),
+      logs: Array.isArray(battle.logs) ? battle.logs.map((l) => ({ ...l })) : [],
+    });
+  }
+
+  function syncReplayTimelineUi() {
+    const bar = document.getElementById('replay-timeline-bar');
+    const slider = document.getElementById('replay-timeline-slider');
+    const labelEl = document.getElementById('replay-timeline-label');
+    if (!bar || !slider) return;
+    const snaps = Array.isArray(battle.replaySnapshots) ? battle.replaySnapshots : [];
+    if (!battle.replayMode || snaps.length === 0) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const maxIdx = Math.max(0, snaps.length - 1);
+    slider.max = String(maxIdx);
+    const activeEl = document.activeElement;
+    const isScrubbing = activeEl === slider || slider.matches(':active');
+    const curIdx = Math.max(0, Math.min(maxIdx, Number(slider.value) || 0));
+    if (!isScrubbing) {
+      slider.value = String(curIdx);
+    }
+    const snap = snaps[curIdx];
+    if (labelEl) {
+      labelEl.textContent = `Action ${curIdx + 1}/${snaps.length} (${snap.elapsedSec.toFixed(1)}s) — ${snap.label}`;
+    }
+  }  function scrubReplayToIndex(index) {
+    const snaps = Array.isArray(battle.replaySnapshots) ? battle.replaySnapshots : [];
+    if (!snaps.length) return;
+    const idx = Math.max(0, Math.min(snaps.length - 1, Number(index) || 0));
+    const snap = snaps[idx];
+    battle.replayMode = true;
+    battle.ended = false;
+    battle.running = false;
+    state.paused = true;
+    battle.elapsedSec = snap.elapsedSec;
+    battle.timeRemaining = snap.timeRemaining;
+    battle.logs = snap.logs.map((l) => ({ ...l }));
+    battle.pendingHits = [];
+    battle.popups = [];
+    battle.fxList = [];
+    battle.cutscene = null;
+    battle.entranceTimer = 0;
+
+    for (const saved of snap.units) {
+      const liveUnit = battle.units.find((u) => u.uid === saved.uid);
+      if (!liveUnit) continue;
+      Object.assign(liveUnit, {
+        alive: saved.alive,
+        hp: saved.hp,
+        maxHp: saved.maxHp,
+        tp: saved.tp,
+        posX: saved.posX,
+        visualX: saved.visualX,
+        facingDir: saved.facingDir,
+        inOpening: saved.inOpening,
+        loopIndex: saved.loopIndex,
+        gsEquipped: saved.gsEquipped,
+        gsLoopIndex: saved.gsLoopIndex,
+        actionGauge: saved.actionGauge,
+        atkStacks: saved.atkStacks,
+        actionPhase: saved.actionPhase,
+        phaseTimer: saved.phaseTimer,
+        phaseDuration: saved.phaseDuration,
+        activeAnimKey: saved.activeAnimKey,
+        animProgress: saved.animProgress,
+        animState: saved.animState,
+        animTimer: saved.animTimer,
+        queuedAction: saved.queuedAction ? { ...saved.queuedAction } : null,
+        speechBubble: saved.speechBubble ? { ...saved.speechBubble } : null,
+        buffs: saved.buffs.map((b) => ({ ...b })),
+        debuffs: saved.debuffs.map((d) => ({ ...d })),
+        statsTracked: { ...saved.statsTracked },
+      });
+    }
+
+    const pauseBtn = document.getElementById('pause-toggle-btn');
+    if (pauseBtn) pauseBtn.textContent = 'Resume';
+    setBattleStatus('REPLAY SCRUB', 'bg-sky-500/20 text-sky-300 border-sky-400/40');
+    const slider = document.getElementById('replay-timeline-slider');
+    if (slider) slider.value = String(idx);
+    syncReplayTimelineUi();
+    renderAllUI({ immediate: true });
+  }
+
+  function startExactFightReplay() {
+    const snaps = Array.isArray(battle.replaySnapshots) ? battle.replaySnapshots : [];
+    if (!snaps.length) {
+      initBattle({ autoStart: true });
+      return;
+    }
+    document.getElementById('battle-result-overlay')?.classList.add('hidden');
+    scrubReplayToIndex(0);
+    battle.running = true;
+    state.paused = false;
+    const pauseBtn = document.getElementById('pause-toggle-btn');
+    if (pauseBtn) pauseBtn.textContent = 'Pause';
+    setBattleStatus('REPLAY LIVE', 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30');
+    syncReplayTimelineUi();
+    if (typeof syncBgmForPage === 'function') {
+      syncBgmForPage(state.page, { newBattle: false });
+    }
+  }
 function updateUnitFacing(unit, target) {
   if (!unit || !target || typeof target.posX !== 'number' || typeof unit.posX !== 'number') return;
   const diff = target.posX - unit.posX;
@@ -1863,8 +2100,140 @@ function moveUnitToTarget(unit, target, options = {}) {
   }
 }
 
-function executeActionCode(unit, actionCode, skillLabel, isUb) {
-  const nearestTarget = selectTargets(unit, 'nearest', 1)[0];
+function getActiveFanggyiFortressOwnersForAlly(allyUnit) {
+  if (!allyUnit || !allyUnit.alive || !Array.isArray(battle?.units)) return [];
+  if (allyUnit.enteringBattle || allyUnit.hiddenUntilLateEntry || allyUnit.exitedForUbRejoin) return [];
+  const allyX = Number(allyUnit.posX ?? 0);
+  const results = [];
+
+  for (const u of battle.units) {
+    if (!u || !u.alive || u.side !== allyUnit.side || u.uid === allyUnit.uid) continue;
+    if (!u.fortressActive) continue;
+    const field = Array.isArray(battle.fields)
+      ? battle.fields.find((f) => f && f.kind === 'fanggyi_fortress_zone' && f.sourceUid === u.uid)
+      : null;
+    const centerX = Number(u.posX ?? field?.x ?? 0);
+    const zoneRange = Number(field?.range ?? u.ub?.fortressRange ?? 400);
+    if (Math.abs(allyX - centerX) <= zoneRange) {
+      results.push({ owner: u, field });
+    }
+  }
+  return results;
+}function isAllyInsideFanggyiFortress(allyUnit) {
+  return getActiveFanggyiFortressOwnersForAlly(allyUnit).length > 0;
+}
+
+function runFanggyiFollowUpHit(fanggyiUid, targetUid, fieldId, delayOffsetSec = 0) {
+  if (!battle || !Array.isArray(battle.units)) return;
+  const fanggyi = battle.units.find((u) => u && u.uid === fanggyiUid && u.alive && u.fortressActive);
+  const target = battle.units.find((u) => u && u.uid === targetUid && u.alive);
+  if (!fanggyi || !target || target.side === fanggyi.side || isUnitCharmed(fanggyi)) return;  const field = Array.isArray(battle.fields)
+    ? battle.fields.find((f) => f && f.id === fieldId && f.kind === 'fanggyi_fortress_zone')
+    : null;
+
+  const aaDef = fanggyi.autoSkills?.auto || {};
+  const baseAaMult = aaDef.mult ?? 1.0;
+  const scalePerHit = Number(fanggyi.ub?.followUpScalePerHit ?? 0.08);
+  const maxScaleBonus = Number(fanggyi.ub?.followUpScaleMaxBonus ?? 0.64);
+  const curFollowUpIdx = Math.max(0, Number(fanggyi.fortressFollowUpCount) || 0);
+  const bonusMult = Math.min(maxScaleBonus, curFollowUpIdx * scalePerHit);
+  const aaMult = baseAaMult * (1 + bonusMult);
+  fanggyi.fortressFollowUpCount = curFollowUpIdx + 1;
+
+  const aaType = fanggyi.damageType === 'magical' ? 'magical' : 'physical';
+  const aaTp = aaDef.baseHitTp ?? BASE_ACTION_TP;
+
+  const prevGauge = fanggyi.actionGauge;
+  const prevPhase = fanggyi.actionPhase;
+  const prevPhaseTimer = fanggyi.phaseTimer;
+  const prevPhaseDur = fanggyi.phaseDuration;
+  const prevQueued = fanggyi.queuedAction;
+  const prevAnimKey = fanggyi.activeAnimKey;
+  const prevAnimProg = fanggyi.animProgress;
+  const prevStepKey = fanggyi.lastExecutedStepKey;
+
+  fanggyi.lastExecutedStepKey = 'auto';
+  spawnFx(aaType === 'magical' ? 'beam' : 'slash', fanggyi, target, '#f59e0b');
+  const hpBeforeFollowUp = target.hp;
+  const followUpDmg = dealDamage(fanggyi, target, aaMult, aaType, {
+    baseHitTp: aaTp,
+    label: `${aaDef.name || 'Auto Attack'} (Fortress Follow-Up #${fanggyi.fortressFollowUpCount})`,
+    followUpLabel: 'FOLLOW-UP',
+    skipFollowUp: true,
+  });
+  const followUpBlocked = Math.max(0, Math.round((hpBeforeFollowUp - target.hp) - followUpDmg));
+  const scalePctLabel = bonusMult > 0 ? ` (+${Math.round(bonusMult * 100)}% scale)` : '';
+  const followUpOutcomeText =
+    followUpDmg <= 0 && followUpBlocked > 0
+      ? `${followUpBlocked} BLOCKED`
+      : followUpBlocked > 0
+      ? `${followUpDmg} DMG (${followUpBlocked} BLOCKED)`
+      : `${followUpDmg} DMG`;
+  addLog('action', `🏰 ${fanggyi.name} triggered Fortress Follow-Up #${fanggyi.fortressFollowUpCount} on ${target.name} for ${followUpOutcomeText}${scalePctLabel}.`);
+  fanggyi.lastExecutedStepKey = prevStepKey;  // Restore action state so out-of-action follow-ups never consume or alter Fanggyi's AV/action loop
+  fanggyi.actionGauge = prevGauge;
+  fanggyi.actionPhase = prevPhase;
+  fanggyi.phaseTimer = prevPhaseTimer;
+  fanggyi.phaseDuration = prevPhaseDur;
+  fanggyi.queuedAction = prevQueued;
+  fanggyi.activeAnimKey = prevAnimKey;
+  fanggyi.animProgress = prevAnimProg;
+
+  if (field && (field.tpExtendRatio ?? 0) > 0) {
+    const drainRate = field.tpDrainPerSec ?? 60;
+    const extendBonus = drainRate * (field.tpExtendRatio ?? 1.0) * 0.25;
+    if (extendBonus > 0) {
+      fanggyi.tp = Math.min(MAX_TP, (fanggyi.tp || 0) + extendBonus);
+    }
+  }
+  void delayOffsetSec;
+}
+
+function executeFanggyiOutOfActionFollowUp(fanggyi, target, field, queueIndex = 0) {
+  if (!fanggyi || !fanggyi.alive || !target || !target.alive || target.side === fanggyi.side) return;
+  const baseDelay = 0.35;
+  const staggerStep = 0.14;
+  const delaySec = baseDelay + Math.max(0, queueIndex) * staggerStep;
+  if (!Array.isArray(battle.pendingHits)) battle.pendingHits = [];
+  battle.pendingHits.push({
+    casterUid: fanggyi.uid,
+    delay: delaySec,
+    isUb: false,
+    waveIndex: queueIndex,
+    run: () => {
+      if (!target || !target.alive || (target.hp ?? 0) <= 0 || battle.ended) return;
+      runFanggyiFollowUpHit(fanggyi.uid, target.uid, field?.id || null, delaySec);
+    },  });
+}
+function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAutoAttack = false) {
+  if (!actingAlly || !Array.isArray(battle?.units)) return;
+  if (actingAlly.lastExecutedStepKey === 'auto') {
+    isAutoAttack = true;
+  }
+  const activeFortresses = getActiveFanggyiFortressOwnersForAlly(actingAlly);
+  if (!activeFortresses.length) return;
+
+  const validTargets = (Array.isArray(targetsList) ? targetsList : [targetsList]).filter(
+    (t) =>
+      t &&
+      t.alive &&
+      t.hp > 0 &&
+      t.side !== actingAlly.side &&
+      !isUnitCharmed(actingAlly) &&
+      activeFortresses.some(({ owner }) => owner && owner.alive && owner.side !== t.side && !isUnitCharmed(owner))
+  );
+  if (!validTargets.length) return;
+  // Trigger on Auto Attacks, damaging skills, and UBs for allies inside the Fortress zone
+  if (!isAutoAttack && !isUb && validTargets.length === 0) return;
+
+  let hitIdx = 0;
+  for (const { owner, field } of activeFortresses) {
+    for (const target of validTargets) {
+      if (!target || !target.alive) continue;
+      executeFanggyiOutOfActionFollowUp(owner, target, field, hitIdx++);
+    }
+  }
+}function executeActionCode(unit, actionCode, skillLabel, isUb) {  const nearestTarget = selectTargets(unit, 'nearest', 1)[0];
   if (nearestTarget) updateUnitFacing(unit, nearestTarget);
   const dir = typeof unit.facingDir === 'number' ? unit.facingDir : unit.side === 'player' ? 1 : -1;
   unit.lungeOffset = dir * (isUb ? 26 : 16);
@@ -1912,6 +2281,7 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           ? resolveActionFxKey(unit, 'slash', true)
           : null;
         spawnFx(fxKind, unit, t, fxColor, fxKeyOverride);
+        const hpBeforeHit = t.hp;
         const d = dealDamage(unit, t, sk.mult ?? 1.0, 'physical', {
           baseHitTp: sk.baseHitTp ?? 92,
           label: skillLabel,
@@ -1919,9 +2289,15 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           isSkillOrUb: gsStance,
           markStacks: autoMarkStacks,
         });
-        addLog('action', `${unit.name} used ${skillLabel} on ${t.name} for ${d} DMG.`);
-      }
-      break;
+        const blockedByShield = Math.max(0, Math.round((hpBeforeHit - t.hp) - d));
+        const hitOutcomeText =
+          d <= 0 && blockedByShield > 0
+            ? `${blockedByShield} BLOCKED`
+            : blockedByShield > 0
+            ? `${d} DMG (${blockedByShield} BLOCKED)`
+            : `${d} DMG`;
+        addLog('action', `${unit.name} used ${skillLabel} on ${t.name} for ${hitOutcomeText}.`);
+      }      break;
     }    case 'phys_lowest_hp': {      const [t] = selectTargets(unit, 'lowest_hp', 1);
       if (t) {
         const hits = Math.max(1, Math.round(sk.hits ?? 1));
@@ -1931,16 +2307,23 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
         let hitIdx = 0;
         scheduleMultiHitWave(unit, hits, hitInterval, false, () => {
           const isFirst = hitIdx++ === 0;
-          if (!t.alive) return;
+          if (!t.alive || (t.hp ?? 0) <= 0 || battle.ended) return;
           spawnFx('slash', unit, t, '#fb923c');
+          const hpBeforeHit = t.hp;
           const d = dealDamage(unit, t, perHitMult, 'physical', {
             baseHitTp: isFirst ? (sk.baseHitTp ?? 118) : 0,
             label: skillLabel,
             isSkillOrUb: true,
             markStacks: isFirst && markStacks > 0 ? markStacks : 0,
           });
-          addLog('skill', `${unit.name} cast ${skillLabel} on ${t.name} for ${d} DMG.`);
-        });
+          const blockedByShield = Math.max(0, Math.round((hpBeforeHit - t.hp) - d));
+          const hitOutcomeText =
+            d <= 0 && blockedByShield > 0
+              ? `${blockedByShield} BLOCKED`
+              : blockedByShield > 0
+              ? `${d} DMG (${blockedByShield} BLOCKED)`
+              : `${d} DMG`;
+          addLog('skill', `${unit.name} cast ${skillLabel} on ${t.name} for ${hitOutcomeText}.`);        });
       }
       break;
     }    case 'phys_def_shred': {
@@ -2189,8 +2572,14 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           });
           spawnPopup(t, '-MATK', 'text-purple-300 font-bold text-xs', -22);
         }
-        addLog('skill', `${unit.name} pounced on ${t.name} with ${skillLabel} (${d} DMG, -MATK)!`);
-      }
+        const pounceBlocked = Math.max(0, Math.round((hpBeforeHit ?? t.hp) - t.hp - d));
+        const pounceDmgText =
+          d <= 0 && pounceBlocked > 0
+            ? `${pounceBlocked} BLOCKED`
+            : pounceBlocked > 0
+            ? `${d} DMG (${pounceBlocked} BLOCKED)`
+            : `${d} DMG`;
+        addLog('skill', `${unit.name} pounced on ${t.name} with ${skillLabel} (${pounceDmgText}, -MATK)!`);      }
       break;
     }
     case 'steal_tp_highest_matk': {
@@ -2200,11 +2589,11 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
         const maxSteal = sk.tpSteal ?? 260;
         const stolen = Math.min(t.tp, maxSteal);
         t.tp = Math.max(0, t.tp - stolen);
-        spawnPopup(t, `-${stolen} TP`, 'text-purple-300 font-extrabold text-xs', -20);
-        const selfRecover = Math.round(stolen * 0.5);
-        const actualRecovered = selfRecover > 0 ? gainTp(unit, selfRecover, true) : 0;
-        addLog('skill', `${unit.name} stole ${stolen} TP from ${t.name} with ${skillLabel} (+${actualRecovered} TP self)!`);
-      }
+        const roundedStolen = Math.round(stolen);
+        spawnPopup(t, `-${roundedStolen} TP`, 'text-purple-300 font-extrabold text-xs', -20);
+        const selfRecover = Math.round(roundedStolen * 0.5);
+        const actualRecovered = Math.round(selfRecover > 0 ? gainTp(unit, selfRecover, true) : 0);
+        addLog('skill', `${unit.name} stole ${roundedStolen} TP from ${t.name} with ${skillLabel} (+${actualRecovered} TP self)!`);      }
       break;
     }
     case 'phys_second_nearest_pull': {
@@ -2615,6 +3004,176 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
 
       addLog('ub', `★ ${unit.name} unleashed ${skillLabel} (+PATK for ${patkDur}s & 4 slashes, 4th hit 50%)!`);
       break;
+    }
+    case 'fanggyi_allies_def_shield': {
+      const dur = sk.shieldDurationSec ?? 12;
+      const defMult = sk.shieldDefMult ?? 6.75;
+      const selfTpGrant = sk.selfTpGrant ?? 75;
+      const fortressAllyTpGrant = sk.fortressAllyTpGrant ?? 45;
+      const allies = selectAllies(unit, 'all_allies');
+      const effStats = typeof getEffectiveStats === 'function' ? getEffectiveStats(unit) : null;
+      const effectivePdef = effStats ? effStats.pdef : (unit.pdef || 0);
+      const shieldVal = Math.max(40, Math.round(effectivePdef * defMult));      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#38bdf8');
+        grantPhysicalShield(unit, a, shieldVal, 'fanggyi_rampart_aegis', dur);
+      }
+      let selfGained = 0;
+      if (!unit.fortressActive && selfTpGrant > 0) {
+        selfGained = gainTp(unit, selfTpGrant, true);
+        if (selfGained > 0) {
+          spawnPopup(unit, `+${Math.round(selfGained)}tp`, 'text-sky-300 font-extrabold text-xs', -26);
+        }
+      }
+      let fortressBuffedCount = 0;
+      if (unit.fortressActive && fortressAllyTpGrant > 0) {
+        const zoneRange = unit.ub?.fortressRange ?? 400;
+        const fx = unit.posX ?? 0;
+        const zoneAllies = getLivingUnits(unit.side).filter(
+          (a) =>
+            !a.enteringBattle &&
+            !a.hiddenUntilLateEntry &&
+            !a.exitedForUbRejoin &&
+            Math.abs((a.posX ?? 0) - fx) <= zoneRange
+        );
+        for (const a of zoneAllies) {
+          if (!a || !a.alive) continue;
+          const gained = gainTp(a, fortressAllyTpGrant, true);
+          if (gained > 0) {
+            fortressBuffedCount += 1;
+            spawnPopup(a, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+          }
+        }
+      }
+      addLog(
+        'skill',
+        `${unit.name} cast ${skillLabel} (${shieldVal} P.WARD for ${dur}s to ${allies.length} ally(s)${
+          selfGained > 0 ? `, +${Math.round(selfGained)} self TP` : ''
+        }${fortressBuffedCount > 0 ? `, +${fortressAllyTpGrant} TP to ${fortressBuffedCount} Fortress ally(s)` : ''
+        })!`
+      );
+      break;
+    }
+    case 'fanggyi_smart_brick_aoe': {
+      const foes = getLivingUnits(unit.side === 'player' ? 'enemy' : 'player').filter(
+        (e) => !e.enteringBattle && !e.hiddenUntilLateEntry && !e.exitedForUbRejoin
+      );
+      const radius = sk.aoeRadius ?? 200;
+      const mult = sk.mult ?? 1.35;
+      const defShred = sk.defShredPct ?? 0.12;
+      const dur = sk.durationSec ?? 8;
+      const fortressStunSec = sk.fortressStunSec ?? 0.5;
+      if (foes.length > 0) {
+        let bestAnchor = foes[0];
+        let bestCluster = [];
+        for (const candidate of foes) {
+          const cx = candidate.posX ?? 0;
+          const cluster = foes.filter((f) => Math.abs((f.posX ?? 0) - cx) <= radius);
+          if (
+            cluster.length > bestCluster.length ||
+            (cluster.length === bestCluster.length && (candidate.hp || 0) > (bestAnchor.hp || 0))
+          ) {
+            bestAnchor = candidate;
+            bestCluster = cluster;
+          }
+        }
+        for (const t of bestCluster) {
+          if (!t.alive) continue;
+          spawnFx('slash', unit, t, '#f59e0b');
+          dealDamage(unit, t, mult, 'physical', {
+            baseHitTp: sk.baseHitTp ?? 112,
+            label: skillLabel,
+          });
+          if (t.alive && defShred > 0) {
+            t.debuffs.push({ type: 'defDown', val: defShred, remaining: dur });
+            spawnPopup(t, `-${Math.round(defShred * 100)}% DEF`, 'text-amber-300 font-bold text-xs', -20);
+          }
+          if (t.alive && unit.fortressActive && fortressStunSec > 0) {
+            applyCcDebuff(t, 'stun', fortressStunSec, unit.name);
+          }
+        }
+        addLog(
+          'skill',
+          `${unit.name} threw ${skillLabel} at ${bestAnchor.name}'s cluster (${bestCluster.length} hit in ${radius} range, -${Math.round(
+            defShred * 100
+          )}% DEF ${dur}s${unit.fortressActive ? `, Stun ${fortressStunSec}s` : ''})!`
+        );
+      }
+      break;
+    }    case 'ub_fanggyi_fortress_state': {
+      const zoneRange = unit.ub?.fortressRange ?? 400;
+      const pdefPct = unit.ub?.pdefPct ?? 0.24;
+      const mdefPct = unit.ub?.mdefPct ?? 0.24;
+      const buffDur = unit.ub?.buffDurationSec ?? 12;
+      const avGainPct = unit.ub?.actionValueGainPct ?? 20;
+      const shieldDefMult = unit.ub?.shieldDefMult ?? 13.25;
+      const shieldDur = unit.ub?.shieldDurationSec ?? 12;
+      const effStats = typeof getEffectiveStats === 'function' ? getEffectiveStats(unit) : null;
+      const effectivePdef = effStats ? effStats.pdef : (unit.pdef || 0);
+      const shieldVal = Math.max(50, Math.round(effectivePdef * shieldDefMult));      const fx = unit.posX ?? 0;
+
+      unit.fortressActive = true;
+      unit.fortressLoopIndex = 0;
+      unit.fortressFollowUpCount = 0;
+      unit.baseActionSpeed = unit.baseActionSpeed ?? unit.actionSpeed ?? 2.34;      unit.actionSpeed = unit.ub?.fortressActionSpeed ?? unit.fortressActionSpeed ?? 3.45;
+      unit.tp = Math.max(1, unit.tp || MAX_TP);
+      if (!Array.isArray(battle.fields)) battle.fields = [];
+      const fieldId = `fanggyi_fortress_${unit.uid}`;
+      const existingField = battle.fields.find((f) => f.id === fieldId);
+      const fieldPayload = {
+        id: fieldId,
+        kind: 'fanggyi_fortress_zone',
+        sourceUid: unit.uid,
+        side: unit.side,
+        label: skillLabel,
+        x: fx,
+        range: zoneRange,
+        pdefPct,
+        mdefPct,
+        knockbackCooldownSec: unit.ub?.entryKnockbackCooldownSec ?? 12,
+        knockbackMargin: unit.ub?.entryKnockbackMargin ?? 18,
+        entryKnockbackCooldowns: existingField?.entryKnockbackCooldowns instanceof Map
+          ? existingField.entryKnockbackCooldowns
+          : new Map(),
+        remaining: 9999,
+        tpDrainPerSec: unit.ub?.fortressTpDrainPerSec ?? 60,
+        tpExtendRatio: unit.ub?.fortressTpExtendRatio ?? 1.0,
+        triggeredAllyUids: new Set(),
+      };
+      if (existingField) {
+        Object.assign(existingField, fieldPayload);
+      } else {
+        battle.fields.push(fieldPayload);
+      }
+
+      const zoneAllies = getLivingUnits(unit.side).filter(
+        (a) => !a.enteringBattle && !a.hiddenUntilLateEntry && !a.exitedForUbRejoin && Math.abs((a.posX ?? 0) - fx) <= zoneRange
+      );
+      for (const a of zoneAllies) {
+        spawnFx('orb', unit, a, '#38bdf8');
+        a.actionGauge = Math.min(100, (a.actionGauge || 0) + avGainPct);
+        grantPhysicalShield(unit, a, shieldVal, 'ub_fanggyi_fortress_shield', shieldDur);
+        spawnPopup(a, `+${avGainPct}% AV & +${Math.round(pdefPct * 100)}% DEF`, 'text-sky-300 font-extrabold text-xs', -20);
+      }
+      const otherZoneAllies = zoneAllies.filter((a) => a.uid !== unit.uid);
+      for (const ally of otherZoneAllies) {
+        if (!ally.alive) continue;
+        const [ft] = selectTargets(ally, 'nearest', 1);
+        if (ft) {
+          const aaMult = ally.autoSkills?.auto?.mult ?? 1.0;
+          const aaType = ally.damageType === 'magical' ? 'magical' : 'physical';
+          const prevStep = ally.lastExecutedStepKey;
+          ally.lastExecutedStepKey = 'auto';
+          spawnFx(aaType === 'magical' ? 'beam' : 'slash', ally, ft, '#38bdf8');
+          dealDamage(ally, ft, aaMult, aaType, {
+            baseHitTp: ally.autoSkills?.auto?.baseHitTp ?? 90,
+            label: `${ally.autoSkills?.auto?.name || 'Auto Attack'} (Fortress)`,
+            skipFollowUp: true,
+          });
+          ally.lastExecutedStepKey = prevStep;
+          triggerFanggyiFollowUpAutoOnTargets(ally, [ft], false, true);
+        }
+      }      addLog('ub', `★ ${unit.name} entered ${skillLabel} (${zoneRange} range moving zone, +${Math.round(pdefPct * 100)}% P/MDEF, +${avGainPct}% AV, ${shieldVal} Shield & ${otherZoneAllies.length} ally follow-up AA(s))!`);      break;
     }
     case 'dummy_vent': {
       spawnFx('aoe', unit, unit, '#94a3b8');
@@ -3373,7 +3932,7 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
     case 'ub_plume_strip_curse': {
       const hits = Math.max(1, Math.round(unit.ub?.hits ?? 3));
       const hitInterval = unit.ub?.hitIntervalSec ?? 0.16;
-      const totalMult = unit.ub?.mult ?? 1.80;
+      const totalMult = unit.ub?.mult ?? 1.05;
       const perHitMult = totalMult / hits;
       const defShredPct = unit.ub?.defShredPct ?? 0.25;
       const mdefShredPct = unit.ub?.mdefShredPct ?? 0.25;
@@ -3393,9 +3952,15 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           spawnFx('beam', unit, t, '#e879f9');
           if (Array.isArray(t.buffs) && t.buffs.length > 0) {
             for (let s = 0; s < stripPerHit && t.buffs.length > 0; s++) {
-              const stripped = t.buffs.pop();
+              const randIdx = Math.floor(Math.random() * t.buffs.length);
+              const [stripped] = t.buffs.splice(randIdx, 1);
               if (stripped) {
-                spawnPopup(t, 'STRIPPED!', 'text-fuchsia-300 font-extrabold text-xs', -26);
+                if (stripped.type === 'shield') {
+                  dispelShieldBuffEntry(t, stripped);
+                  spawnPopup(t, 'SHIELD DISPELLED!', 'text-fuchsia-300 font-extrabold text-xs', -26);
+                } else {
+                  spawnPopup(t, 'DISPELLED!', 'text-fuchsia-300 font-extrabold text-xs', -26);
+                }
               }
             }
           }
@@ -3412,11 +3977,10 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
 
       addLog(
         'ub',
-        `★ ${unit.name} unleashed ${skillLabel} (${hits}x hits, ${Math.round(totalMult * 100)}% MATK, Buff Strip, DEF/MDEF Down & Weakness ${shredDur}s + ${curseStacks} Curse Bloom)!`
+        `★ ${unit.name} unleashed ${skillLabel} (${hits}x hits, ${Math.round(totalMult * 100)}% MATK, ${hits * stripPerHit}x Random Buff/Shield Dispel, DEF/MDEF Down & Weakness ${shredDur}s + ${curseStacks} Curse Bloom)!`
       );
       break;
-    }
-    case 'muimi_kick_stun_kb': {
+    }    case 'muimi_kick_stun_kb': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
         const stunSec = sk.stunSec ?? 1.5;
@@ -3864,6 +4428,99 @@ for (const u of battle.units) {
 if (Array.isArray(battle.fields) && battle.fields.length > 0) {
   for (let i = battle.fields.length - 1; i >= 0; i--) {
     const f = battle.fields[i];
+    if (f && f.kind === 'fanggyi_fortress_zone') {
+      const owner = battle.units.find((u) => u.uid === f.sourceUid);
+      if (!owner || !owner.alive || !owner.fortressActive) {
+        battle.fields.splice(i, 1);
+        continue;
+      }
+      f.x = owner.posX ?? f.x;
+      const zoneRange = f.range ?? 400;
+      const drainRate = f.tpDrainPerSec ?? 60;
+      const extendRatio = f.tpExtendRatio ?? 1.0;
+      if (!f.triggeredAllyUids) f.triggeredAllyUids = new Set();
+
+      if ((dt || 0) > 0 && (owner.tp || 0) > 0) {
+        owner.tp = Math.max(0, (owner.tp || 0) - drainRate * dt);
+        if (owner.tp <= 0) {
+          owner.tp = 0;
+          owner.fortressActive = false;
+          owner.fortressLoopIndex = 0;
+          owner.fortressFollowUpCount = 0;
+          owner.actionSpeed = owner.baseActionSpeed || 2.34;
+          battle.fields.splice(i, 1);
+          addLog('ub', `◆ ${owner.name}'s ${f.label || 'Bastion Fortress'} ended as TP ran out.`);
+          continue;
+        }
+      }
+      if (!(f.entryKnockbackCooldowns instanceof Map)) {
+        f.entryKnockbackCooldowns = new Map();
+      }
+      for (const [uidKey, cdVal] of f.entryKnockbackCooldowns.entries()) {
+        const nextCd = Math.max(0, Number(cdVal || 0) - dt);
+        if (nextCd <= 0) {
+          f.entryKnockbackCooldowns.delete(uidKey);
+        } else {
+          f.entryKnockbackCooldowns.set(uidKey, nextCd);
+        }
+      }
+
+      const kbCooldownSec = Number(f.knockbackCooldownSec ?? 12);
+      const kbMargin = Number(f.knockbackMargin ?? 18);
+      const enteringEnemies = getLivingUnits().filter(
+        (e) =>
+          e &&
+          e.alive &&
+          e.side !== owner.side &&
+          !e.enteringBattle &&
+          !e.hiddenUntilLateEntry &&
+          !e.exitedForUbRejoin &&
+          Math.abs((e.posX ?? 0) - f.x) <= zoneRange
+      );
+      for (const enemy of enteringEnemies) {
+        if ((f.entryKnockbackCooldowns.get(enemy.uid) || 0) > 0) continue;
+        f.entryKnockbackCooldowns.set(enemy.uid, kbCooldownSec);
+        const enemyX = typeof enemy.posX === 'number' ? enemy.posX : 0;
+        const pushDir = enemyX >= f.x ? 1 : -1;
+        const targetX = Math.max(-920, Math.min(920, f.x + pushDir * (zoneRange + kbMargin)));
+        const deltaWorld = pushDir * Math.max(0, Math.abs(targetX - enemyX));
+        if (deltaWorld > 0 && typeof displaceUnit === 'function') {
+          const forwardDir = owner.side === 'player' ? 1 : -1;
+          displaceUnit(owner, enemy, deltaWorld * forwardDir, {
+            sourceName: `${owner.name} (${f.label || 'Bastion Fortress'})`,
+            ccDuration: 0.35,
+          });
+          addLog('skill', `🛡️ ${enemy.name} entered ${owner.name}'s Fortress and was knocked back outside range (${kbCooldownSec}s CD).`);
+        }
+      }
+      const eligibleAllies = getLivingUnits(owner.side).filter(
+        (a) =>
+          a.uid !== owner.uid &&
+          !a.enteringBattle &&
+          !a.hiddenUntilLateEntry &&
+          !a.exitedForUbRejoin &&
+          Math.abs((a.posX ?? 0) - f.x) <= zoneRange
+      );
+      for (const ally of eligibleAllies) {
+        if (f.triggeredAllyUids.has(ally.uid)) continue;
+        f.triggeredAllyUids.add(ally.uid);
+        const [ft] = selectTargets(ally, 'nearest', 1);
+        if (ft) {
+          const aaMult = ally.autoSkills?.auto?.mult ?? 1.0;
+          const aaType = ally.damageType === 'magical' ? 'magical' : 'physical';
+          const prevStep = ally.lastExecutedStepKey;
+          ally.lastExecutedStepKey = 'auto';
+          spawnFx(aaType === 'magical' ? 'beam' : 'slash', ally, ft, '#38bdf8');
+          dealDamage(ally, ft, aaMult, aaType, {
+            baseHitTp: ally.autoSkills?.auto?.baseHitTp ?? 90,
+            label: `${ally.autoSkills?.auto?.name || 'Auto Attack'} (Fortress)`,
+            skipFollowUp: true,
+          });
+          ally.lastExecutedStepKey = prevStep;
+          triggerFanggyiFollowUpAutoOnTargets(ally, [ft], false, true);
+        }
+        owner.tp = Math.min(MAX_TP, owner.tp + drainRate * extendRatio * 0.5);
+      }      continue;    }
     if (f && f.kind === 'jhita_pirate_zone') {
       f.tpTickTimer = (f.tpTickTimer ?? 1.0) - dt;
       if (f.tpTickTimer <= 0) {
@@ -3937,8 +4594,7 @@ if (Array.isArray(battle.pendingHits) && battle.pendingHits.length > 0) {
 if (state.autoUb && !isUbSequenceLocked()) {
   for (const u of battle.units) {
     if (isUbSequenceLocked()) break;
-    if (u.alive && u.ub && !isGsEquipped(u) && u.tp >= MAX_TP && u.actionPhase === 'IDLE' && !isUnitIncapacitated(u) && !isUnitSilenced(u) && !isUnitCharmed(u)) {
-      triggerUnionBurst(u);
+    if (u.alive && u.ub && !isGsEquipped(u) && !u.fortressActive && u.tp >= MAX_TP && u.actionPhase === 'IDLE' && !isUnitIncapacitated(u) && !isUnitSilenced(u) && !isUnitCharmed(u)) {      triggerUnionBurst(u);
     }
   }
 }
@@ -4043,15 +4699,18 @@ for (const u of battle.units) {
       u.animProgress = 0;
       u.rigIdleTime = (u.rigIdleTime || 0) + dt * 2.4;
 
-      // Only charge action gauge when a target is within the unit's position attack range
-      if (isTargetInRange(u)) {
+      // Trigger immediately when gauge is already at 100, or charge when a target is in range
+      if (u.actionGauge >= 100 && isTargetInRange(u)) {
+        u.actionGauge = 0;
+        stepPredeterminedLoop(u);
+      } else if (isTargetInRange(u)) {
         const atkInterval = Math.max(0.5, u.actionSpeed || 2.0);
         u.actionGauge += (100 / atkInterval) * eff.hasteMult * dt * PACE_CONFIG.idleGaugeMultiplier;
         if (u.actionGauge >= 100) {
           u.actionGauge = 0;
           stepPredeterminedLoop(u);
-        }      }
-    } else if (u.actionPhase === 'WINDUP') {
+        }
+      }    } else if (u.actionPhase === 'WINDUP') {
       const windupRate = Math.max(
         PACE_CONFIG.windupMinRate,
         PACE_CONFIG.windupBaseRate + (eff.hasteMult - 1) * 0.4
@@ -4150,6 +4809,7 @@ function finishBattle(badge, title, subtitle) {
   }
 
   const isWin = badge.includes('VICTORY');
+  recordReplayActionSnapshot(`End: ${isWin ? 'WIN' : 'LOSE'}`);
   if (typeof playBattleResultBgm === 'function') {
     playBattleResultBgm(isWin);
   }
@@ -4160,9 +4820,12 @@ function finishBattle(badge, title, subtitle) {
   const subtitleEl = document.getElementById('result-subtitle');
   const stripEl = document.getElementById('result-lineup-strip');
   const overlayEl = document.getElementById('battle-result-overlay');
+  const nextRoundBtn = document.getElementById('overlay-next-round-btn');
 
+  if (nextRoundBtn) {
+    nextRoundBtn.classList.toggle('hidden', !isWin);
+  }
   if (overlayEl) overlayEl.classList.remove('hidden');
-
   if (badgeEl) badgeEl.textContent = badge;
   if (titleEl) {
     titleEl.textContent = isWin ? 'WIN!' : 'LOSE';
@@ -4188,74 +4851,173 @@ function finishBattle(badge, title, subtitle) {
       )
       .join('');
   }
+  document.getElementById('result-combat-log-box')?.remove();
   renderResultDamageSummary('player');
 }
 
-function renderResultDamageSummary(activeSide = 'player') {
+function renderResultCombatLogsTabContent() {
+  const entries = Array.isArray(battle?.logs) ? [...battle.logs].reverse() : [];
+  const rowsHtml = entries.length
+    ? entries
+        .map(
+          (e) =>
+            `<div class="leading-snug py-0.5 border-b border-slate-800/60 last:border-b-0"><span class="text-slate-400">[${e.time || '00:00'}]</span> ${e.message}</div>`
+        )
+        .join('')
+    : '<div class="text-slate-400">No combat logs recorded.</div>';
+
+  return `
+    <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5">
+      <div class="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-800">
+        <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Combat Log</span>
+        <span class="text-[10px] font-mono-num text-slate-400">${entries.length} lines</span>
+      </div>
+      <div class="max-h-36 overflow-y-auto space-y-0.5 text-[10px] font-mono-num text-slate-200 pr-1">
+        ${rowsHtml}
+      </div>
+    </div>
+  `;
+}
+
+function renderResultDamageSummary(activeTab = 'player') {
   const summaryEl = document.getElementById('result-damage-summary');
   if (!summaryEl) return;
 
+  const isLogsTab = activeTab === 'logs';
+  const activeSide = activeTab === 'enemy' ? 'enemy' : 'player';
   const squad = battle.units.filter((u) => u.side === activeSide);
   const maxVal = Math.max(
     1,
-    ...squad.flatMap((u) => [
-      u.statsTracked.damageDealt || 0,
-      u.statsTracked.damageTaken || 0,
-      (u.statsTracked.healingDone || 0) + (u.statsTracked.shieldGranted || 0),
-    ])
+    ...squad.flatMap((u) => {
+      const st = u.statsTracked || {};
+      const phyDmg = Number(st.physicalDamageDealt || 0);
+      const magDmg = Number(st.magicalDamageDealt || 0);
+      const totalDmg = Math.max(Number(st.damageDealt || 0), phyDmg + magDmg);
+
+      const phyTaken = Number(st.physicalDamageTaken || 0);
+      const magTaken = Number(st.magicalDamageTaken || 0);
+      const totalTaken = Math.max(Number(st.damageTaken || 0), phyTaken + magTaken);
+
+      const healVal = Number(st.healingDone || 0);
+      const allShieldVal = Number(st.allShieldGranted ?? st.shieldGranted ?? 0);
+      const phyShieldVal = Number(st.physicalShieldGranted || 0);
+      const magShieldVal = Number(st.magicalShieldGranted || 0);
+      const totalSupport = healVal + allShieldVal + phyShieldVal + magShieldVal;
+
+      return [totalDmg, totalTaken, totalSupport];
+    })
   );
 
   summaryEl.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
       <div class="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-700">
         <button data-report-tab="player" class="px-3 py-1 rounded-lg text-[11px] font-extrabold transition ${
-          activeSide === 'player'
+          activeTab === 'player'
             ? 'bg-sky-500 text-slate-950 shadow'
             : 'text-slate-300 hover:text-white'
         }">My Team</button>
         <button data-report-tab="enemy" class="px-3 py-1 rounded-lg text-[11px] font-extrabold transition ${
-          activeSide === 'enemy'
+          activeTab === 'enemy'
             ? 'bg-rose-500 text-white shadow'
             : 'text-slate-300 hover:text-white'
         }">Enemy Team</button>
+        <button data-report-tab="logs" class="px-3 py-1 rounded-lg text-[11px] font-extrabold transition ${
+          isLogsTab
+            ? 'bg-amber-400 text-slate-950 shadow'
+            : 'text-slate-300 hover:text-white'
+        }">Combat Log</button>
       </div>
-      <div class="flex items-center gap-3 text-[10px] font-bold text-slate-300">
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Dealt</span>
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-400"></span>Taken</span>
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Heal/Shield</span>
+      ${
+        isLogsTab
+          ? ''
+          : `
+      <div class="flex flex-wrap items-center gap-2.5 text-[10px] font-bold text-slate-300">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-500"></span>Phy DMG</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500"></span>Mag DMG</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-gradient-to-r from-sky-400 to-red-500"></span>Phy Taken</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-gradient-to-r from-sky-400 to-purple-500"></span>Mag Taken</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Heal</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-slate-300"></span>All Shield</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-500"></span>Phy Shield</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500"></span>Mag Shield</span>
       </div>
+      `
+      }
     </div>
+    ${
+      isLogsTab
+        ? renderResultCombatLogsTabContent()
+        : `
     <div class="space-y-2.5">
       ${squad
         .map((u) => {
-          const dealt = Math.round(u.statsTracked.damageDealt || 0);
-          const taken = Math.round(u.statsTracked.damageTaken || 0);
-          const support = Math.round((u.statsTracked.healingDone || 0) + (u.statsTracked.shieldGranted || 0));
-          const dealtPct = dealt > 0 ? Math.max(3, Math.round((dealt / maxVal) * 100)) : 0;
-          const takenPct = taken > 0 ? Math.max(3, Math.round((taken / maxVal) * 100)) : 0;
-          const supPct = support > 0 ? Math.max(3, Math.round((support / maxVal) * 100)) : 0;
+          const st = u.statsTracked || {};
+          let phyDmg = Math.round(Number(st.physicalDamageDealt || 0));
+          let magDmg = Math.round(Number(st.magicalDamageDealt || 0));
+          const rawDealt = Math.round(Number(st.damageDealt || 0));
+          if (phyDmg + magDmg === 0 && rawDealt > 0) {
+            if (u.damageType === 'magical') magDmg = rawDealt;
+            else phyDmg = rawDealt;
+          }
+          const dealt = phyDmg + magDmg;
+
+          let phyTaken = Math.round(Number(st.physicalDamageTaken || 0));
+          let magTaken = Math.round(Number(st.magicalDamageTaken || 0));
+          const rawTaken = Math.round(Number(st.damageTaken || 0));
+          if (phyTaken + magTaken === 0 && rawTaken > 0) {
+            phyTaken = rawTaken;
+          }
+          const taken = phyTaken + magTaken;
+
+          const healVal = Math.round(Number(st.healingDone || 0));
+          const allShieldVal = Math.round(Number(st.allShieldGranted ?? st.shieldGranted ?? 0));
+          const phyShieldVal = Math.round(Number(st.physicalShieldGranted || 0));
+          const magShieldVal = Math.round(Number(st.magicalShieldGranted || 0));
+          const support = healVal + allShieldVal + phyShieldVal + magShieldVal;
+
+          const phyDmgPct = dealt > 0 ? (phyDmg / maxVal) * 100 : 0;
+          const magDmgPct = dealt > 0 ? (magDmg / maxVal) * 100 : 0;
+
+          const phyTakenPct = taken > 0 ? (phyTaken / maxVal) * 100 : 0;
+          const magTakenPct = taken > 0 ? (magTaken / maxVal) * 100 : 0;
+
+          const healPct = support > 0 ? (healVal / maxVal) * 100 : 0;
+          const allShieldPct = support > 0 ? (allShieldVal / maxVal) * 100 : 0;
+          const phyShieldPct = support > 0 ? (phyShieldVal / maxVal) * 100 : 0;
+          const magShieldPct = support > 0 ? (magShieldVal / maxVal) * 100 : 0;
 
           return `
             <div class="grid grid-cols-[76px_1fr] items-center gap-2.5">
               <div class="text-xs font-bold text-slate-100 truncate">${u.name.split(' ')[0]}</div>
               <div class="space-y-1">
                 <div class="flex items-center gap-2">
-                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                    <div class="h-full bg-gradient-to-r from-amber-400 to-rose-500 rounded-full" style="width:${dealtPct}%"></div>
+                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div class="h-full bg-red-500 transition-all duration-150" style="width:${phyDmgPct.toFixed(1)}%"></div>
+                    <div class="h-full bg-purple-500 transition-all duration-150" style="width:${magDmgPct.toFixed(1)}%"></div>
                   </div>
-                  <span class="w-16 text-right font-mono-num text-[10px] font-bold text-rose-300">${dealt.toLocaleString()}</span>
+                  <span class="w-24 text-right font-mono-num text-[10px] font-bold text-slate-200 whitespace-nowrap">
+                    <span class="text-red-400">${phyDmg.toLocaleString()}</span>/<span class="text-purple-400">${magDmg.toLocaleString()}</span>
+                  </span>
                 </div>
                 <div class="flex items-center gap-2">
-                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                    <div class="h-full bg-gradient-to-r from-sky-400 to-indigo-500 rounded-full" style="width:${takenPct}%"></div>
+                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div class="h-full bg-gradient-to-r from-sky-400 to-red-500 transition-all duration-150" style="width:${phyTakenPct.toFixed(1)}%"></div>
+                    <div class="h-full bg-gradient-to-r from-sky-400 to-purple-500 transition-all duration-150" style="width:${magTakenPct.toFixed(1)}%"></div>
                   </div>
-                  <span class="w-16 text-right font-mono-num text-[10px] font-bold text-sky-300">${taken.toLocaleString()}</span>
+                  <span class="w-24 text-right font-mono-num text-[10px] font-bold text-slate-200 whitespace-nowrap">
+                    <span class="text-red-300">${phyTaken.toLocaleString()}</span>/<span class="text-purple-300">${magTaken.toLocaleString()}</span>
+                  </span>
                 </div>
                 <div class="flex items-center gap-2">
-                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                    <div class="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full" style="width:${supPct}%"></div>
+                  <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div class="h-full bg-emerald-400 transition-all duration-150" style="width:${healPct.toFixed(1)}%"></div>
+                    <div class="h-full bg-slate-300 transition-all duration-150" style="width:${allShieldPct.toFixed(1)}%"></div>
+                    <div class="h-full bg-red-500 transition-all duration-150" style="width:${phyShieldPct.toFixed(1)}%"></div>
+                    <div class="h-full bg-purple-500 transition-all duration-150" style="width:${magShieldPct.toFixed(1)}%"></div>
                   </div>
-                  <span class="w-16 text-right font-mono-num text-[10px] font-bold text-emerald-300">${support.toLocaleString()}</span>
+                  <span class="w-28 text-right font-mono-num text-[10px] font-bold text-slate-200 whitespace-nowrap">
+                    <span class="text-emerald-400">${healVal.toLocaleString()}</span>/<span class="text-slate-300">${allShieldVal.toLocaleString()}</span>/<span class="text-red-400">${phyShieldVal.toLocaleString()}</span>/<span class="text-purple-400">${magShieldVal.toLocaleString()}</span>
+                  </span>
                 </div>
               </div>
             </div>
@@ -4263,15 +5025,15 @@ function renderResultDamageSummary(activeSide = 'player') {
         })
         .join('')}
     </div>
+    `
+    }
   `;
-
   summaryEl.querySelectorAll('[data-report-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       renderResultDamageSummary(btn.getAttribute('data-report-tab') || 'player');
     });
   });
 }
-
 function setBattleStatus(text, classes) {
   const pill = document.getElementById('battle-status-pill');
   pill.textContent = text;

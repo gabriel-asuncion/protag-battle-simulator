@@ -14,7 +14,7 @@ registerCharacterTemplate({
   stats: {
     maxHp: 21000,
     patk: 0,
-    matk: 7910,
+    matk: 7100,
     pdef: 210,
     mdef: 350,
     ppen: 0,
@@ -39,11 +39,12 @@ registerCharacterTemplate({
     cutsceneKind: 'ally_support',
     windupSec: 0.48,
     followThroughSec: 0.46,
-    fieldRange: 400,
+    fieldRange: 480,
     fieldDuration: 18,
-    matkPct: 0.40,
-    tpGainPct: 0.30,
-    desc: 'Summons a clone with identical stats and action pattern as herself, and creates a Magic ATK (+40%) & TP Gain Rate (+30%) field (400 range from self, 18s).',    action: 'ub_neneka_mirror_field',
+    matkPct: 0.65,
+    tpGainPct: 0.40,
+    tpRegenPerSec: 20,
+    desc: 'Summons a clone with identical stats and action pattern as herself, and creates a Magic ATK (+65%), TP Gain Rate (+40%) & +20 TP/s field (480 range from self, 18s).',    action: 'ub_neneka_mirror_field',
   },
   autoSkills: {
     auto: {
@@ -85,8 +86,8 @@ registerCharacterTemplate({
     {
       name: 'Metamorphosis',
       type: 'battle_start',
-      buff: { type: 'matkUp', val: 0.22, durationSec: 999 },
-      desc: 'Increases own Magical Attack by +22% from the start of battle.',
+      buff: { type: 'matkUp', val: 0.18, durationSec: 999 },
+      desc: 'Increases own Magical Attack by +18% from the start of battle.',
     },
   ],
   actionFrames: {
