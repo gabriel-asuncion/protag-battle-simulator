@@ -5,11 +5,20 @@
 const CHIBI_GRID_COLS = 2;
 const CHIBI_GRID_ROWS = 4;
 
+function resolveSpriteAssetPath(relPath) {
+  if (!relPath) return '';
+  if (/^(https?:\/\/|\/|data:|blob:|\.\.\/)/.test(relPath)) return relPath;
+  const prefix =
+    typeof window !== 'undefined' && typeof window.__ROUTE_PREFIX__ === 'string'
+      ? window.__ROUTE_PREFIX__
+      : '';
+  return `${prefix}${relPath.replace(/^\.\//, '')}`;
+}
+
 const CHIBI_SPRITE_SHEETS = [
   {
     sources: [
-      'assets/chibi_parts_grid1.png',
-      './assets/chibi_parts_grid1.png',
+      resolveSpriteAssetPath('assets/chibi_parts_grid1.png'),
     ],
     cellMap: {
       bram_ironclad: { row: 0, col: 0 },
@@ -24,8 +33,7 @@ const CHIBI_SPRITE_SHEETS = [
   },
   {
     sources: [
-      'assets/chibi_parts_grid2.png',
-      './assets/chibi_parts_grid2.png',
+      resolveSpriteAssetPath('assets/chibi_parts_grid2.png'),
     ],
     cellMap: {
       garrick_stoneguard: { row: 0, col: 0 },
@@ -40,8 +48,7 @@ const CHIBI_SPRITE_SHEETS = [
   },
   {
     sources: [
-      'assets/chibi_parts_grid3.png',
-      './assets/chibi_parts_grid3.png',
+      resolveSpriteAssetPath('assets/chibi_parts_grid3.png'),
     ],
     cellMap: {
       yukari: { row: 0, col: 0 },
@@ -57,9 +64,8 @@ const CHIBI_SPRITE_SHEETS = [
 ];
 
 const ACTION_FX_SHEET_SOURCES = [
-  'assets/action_fx_grid.png',
-  'image_d38c4d.jpg',
-  './image_d38c4d.jpg',
+  resolveSpriteAssetPath('assets/action_fx_grid.png'),
+  resolveSpriteAssetPath('image_d38c4d.jpg'),
 ];
 
 // 8 rows x 6 cols mapping to the action FX sprite sheet
@@ -453,6 +459,10 @@ function renderFallbackChibiSVG(unit, isVictory = false) {
     monica: { primary: '#1d4ed8', secondary: '#dbeafe', accent: '#facc15', trim: '#f43f5e' },
     kyouka: { primary: '#0369a1', secondary: '#e0f2fe', accent: '#38bdf8', trim: '#c084fc' },
     tsumugi: { primary: '#be123c', secondary: '#ffe4e6', accent: '#fb7185', trim: '#fde047' },
+    christina_kimura: { primary: '#991b1b', secondary: '#fef3c7', accent: '#f59e0b', trim: '#fde047' },
+    neneka_okada: { primary: '#86198f', secondary: '#fae8ff', accent: '#e879f9', trim: '#f0abfc' },
+    rino_ikeda: { primary: '#be123c', secondary: '#fff1f2', accent: '#fb7185', trim: '#fde047' },
+    inori_sakamoto: { primary: '#9a3412', secondary: '#ffedd5', accent: '#f97316', trim: '#fbbf24' },
     training_dummy: { primary: '#78350f', secondary: '#fde68a', accent: '#f59e0b', trim: '#94a3b8' },
   };
   const pal = palettes[id] || palettes.bram_ironclad;
@@ -581,7 +591,7 @@ function hasCharacterRig(templateId) {
   const tpl = typeof getTemplateById === 'function' ? getTemplateById(templateId) : null;
   const rig = tpl?.rig;
   if (!rig || !rig.parts || !rig.animations) return false;
-  const assetsDir = rig.assetsDir || `js/roster/${templateId}/assets`;
+  const assetsDir = resolveSpriteAssetPath(rig.assetsDir || `js/roster/${templateId}/assets`);
   for (const partCfg of Object.values(rig.parts)) {
     const entry = getRigPartEntry(`${assetsDir}/${partCfg.file}`);
     if (!entry) return false;
@@ -591,8 +601,28 @@ function hasCharacterRig(templateId) {
 
 function renderCharacterHeadSprite(unit) {
   const tpl = typeof getTemplateById === 'function' ? getTemplateById(unit.templateId) : null;
+  const frameCfg = getResolvedActionFramesConfig(unit.templateId, tpl);
+  if (frameCfg) {
+    const idleFile = frameCfg.frames.idle || Object.values(frameCfg.frames)[0];
+    if (idleFile) {
+      const idleEntry = getActionFrameEntry(`${frameCfg.assetsDir}/${idleFile}`, () => {
+        if (typeof renderAllUI === 'function') renderAllUI();
+      });
+      if (idleEntry) {
+        return `
+          <img
+            src="${idleEntry.src}"
+            alt="${unit.name || unit.templateId}"
+            draggable="false"
+            class="pcrd-action-frame-head select-none pointer-events-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
+          />
+        `;
+      }
+    }
+  }
+
   if (tpl?.rig?.parts?.head) {
-    const assetsDir = tpl.rig.assetsDir || `js/roster/${unit.templateId}/assets`;
+    const assetsDir = resolveSpriteAssetPath(tpl.rig.assetsDir || `js/roster/${unit.templateId}/assets`);
     const headEntry = getRigPartEntry(`${assetsDir}/${tpl.rig.parts.head.file}`, () => {
       if (typeof renderAllUI === 'function') renderAllUI();
     });
@@ -627,7 +657,7 @@ function renderRiggedCharacterParts(unit, isVictory = false) {
   const rig = tpl?.rig;
   if (!rig || !rig.parts || !rig.animations) return null;
 
-  const assetsDir = rig.assetsDir || `js/roster/${unit.templateId}/assets`;
+  const assetsDir = resolveSpriteAssetPath(rig.assetsDir || `js/roster/${unit.templateId}/assets`);
   const partEntries = Object.entries(rig.parts);
   if (!partEntries.length) return null;
 
@@ -700,13 +730,14 @@ function renderRiggedCharacterParts(unit, isVictory = false) {
   const flipAttr = isFacingLeft ? 'transform="scale(-1, 1)"' : '';
   const winGlow = isVictory ? 'brightness-110' : '';
   const viewBox = rig.viewBox || '-105 -198 210 212';
+  const globalPartScale = typeof rig.partScale === 'number' ? rig.partScale : 1;
 
   const partsSvg = ordered
     .map(({ partKey, partCfg, partData }) => {
       const wPos = worldMap[partKey] || { x: 0, y: 0, rot: 0 };
       const px = typeof partCfg.pivot?.[0] === 'number' ? partCfg.pivot[0] : 0.5;
       const py = typeof partCfg.pivot?.[1] === 'number' ? partCfg.pivot[1] : 0.5;
-      const scale = typeof partCfg.scale === 'number' ? partCfg.scale : 1;
+      const scale = globalPartScale * (typeof partCfg.scale === 'number' ? partCfg.scale : 1);
       const drawW = partData.width * scale;
       const drawH = partData.height * scale;
       const offsetX = -drawW * px;
@@ -725,7 +756,127 @@ function renderRiggedCharacterParts(unit, isVictory = false) {
   `;
 }
 
+const actionFrameCache = new Map();
+
+function getActionFrameEntry(src, onLoad = null) {
+  if (!src) return null;
+  let entry = actionFrameCache.get(src);
+  if (!entry) {
+    const img = new Image();
+    entry = { status: 'loading', img, src, width: 0, height: 0, callbacks: [] };
+    if (typeof onLoad === 'function') entry.callbacks.push(onLoad);
+
+    img.onload = () => {
+      entry.status = 'ready';
+      entry.width = img.naturalWidth || img.width || 64;
+      entry.height = img.naturalHeight || img.height || 64;
+      const cbs = [...entry.callbacks];
+      entry.callbacks = [];
+      cbs.forEach((fn) => {
+        try {
+          fn();
+        } catch (_) {}
+      });
+    };
+    img.onerror = () => {
+      entry.status = 'failed';
+      entry.callbacks = [];
+    };
+    actionFrameCache.set(src, entry);
+    img.src = src;
+    return null;
+  }
+
+  if (entry.status === 'loading') {
+    if (typeof onLoad === 'function') entry.callbacks.push(onLoad);
+    return null;
+  }
+  return entry.status === 'ready' ? entry : null;
+}
+
+const DEFAULT_ACTION_FRAMES = {
+  idle: 'idle.png',
+  auto: 'attack.png',
+  hurt: 'hurt.png',
+  skill1: '1.png',
+  skill2: '2.png',
+  ub: 'ub.png',
+};
+
+function getResolvedActionFramesConfig(templateId, tplOverride = null) {
+  if (!templateId) return null;
+  const tpl = tplOverride || (typeof getTemplateById === 'function' ? getTemplateById(templateId) : null);
+  const cfg = tpl?.actionFrames;
+  const assetsDir = resolveSpriteAssetPath(cfg?.assetsDir || tpl?.assetsDir || `js/roster/${templateId}/assets`);
+  const frames = cfg?.frames && Object.keys(cfg.frames).length > 0 ? cfg.frames : DEFAULT_ACTION_FRAMES;
+  return { assetsDir, frames };
+}
+
+function hasActionFrames(templateId) {
+  const cfg = getResolvedActionFramesConfig(templateId);
+  if (!cfg) return false;
+  const idleFile = cfg.frames.idle || Object.values(cfg.frames)[0];
+  if (!idleFile) return false;
+  return Boolean(getActionFrameEntry(`${cfg.assetsDir}/${idleFile}`));
+}
+
+function resolveActionFrameKey(unit, frames) {
+  if (!frames) return 'idle';
+  if ((unit.animState === 'hit' || unit.animState === 'knockback') && frames.hurt) {
+    return 'hurt';
+  }
+  const activeKey = unit.activeAnimKey;
+  if (activeKey && activeKey !== 'idle' && activeKey !== 'walk' && frames[activeKey]) {
+    return activeKey;
+  }
+  if (unit.animState === 'walk' && frames.walk) {
+    return 'walk';
+  }
+  return frames.idle ? 'idle' : Object.keys(frames)[0];
+}
+
+function renderActionFrameSprite(unit, isVictory = false) {
+  const cfg = getResolvedActionFramesConfig(unit.templateId);
+  if (!cfg) return null;
+
+  const { assetsDir, frames } = cfg;
+  const frameKey = resolveActionFrameKey(unit, frames);
+  const file = frames[frameKey] || frames.idle;
+  if (!file) return null;
+
+  const onReady = () => {
+    if (typeof renderAllUI === 'function') renderAllUI();
+  };
+
+  // Preload idle frame first; if idle.png is missing/not loaded, default to sprite sheet.
+  const idleEntry = frames.idle ? getActionFrameEntry(`${assetsDir}/${frames.idle}`, onReady) : null;
+  const requestedEntry = file === frames.idle ? idleEntry : getActionFrameEntry(`${assetsDir}/${file}`, onReady);
+  const frameEntry = requestedEntry || idleEntry;
+  if (!frameEntry) return null;
+
+  const refHeight = idleEntry?.height || frameEntry.height || 1;
+  const relHeightPct = (frameEntry.height / refHeight) * 100;
+  const isFacingLeft = typeof unit.facingDir === 'number' ? unit.facingDir < 0 : unit.side === 'enemy';
+  const flipTransform = isFacingLeft ? 'translateX(-50%) scaleX(-1)' : 'translateX(-50%)';
+  const winGlow = isVictory ? 'brightness-110' : '';
+
+  return `
+    <div class="action-frame-sprite-box relative w-12 h-12 sm:w-14 sm:h-14 overflow-visible select-none pointer-events-none">
+      <img
+        src="${frameEntry.src}"
+        alt="${unit.name || unit.templateId} (${frameKey})"
+        draggable="false"
+        class="action-frame-sprite-img absolute bottom-0 left-1/2 max-w-none select-none pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)] ${winGlow}"
+        style="height:${relHeightPct.toFixed(2)}%; width:auto; transform-origin:50% 100%; transform:${flipTransform};"
+      />
+    </div>
+  `;
+}
+
 function renderCharacterSpriteSVG(unit, isVictory = false) {
+  const frameHtml = renderActionFrameSprite(unit, isVictory);
+  if (frameHtml) return frameHtml;
+
   const riggedHtml = renderRiggedCharacterParts(unit, isVictory);
   if (riggedHtml) return riggedHtml;
 
@@ -747,6 +898,29 @@ function renderCharacterSpriteSVG(unit, isVictory = false) {
   }
 
   return renderFallbackChibiSVG(unit, isVictory);
+}
+
+function renderUbCutsceneSprite(unit) {
+  const cfg = getResolvedActionFramesConfig(unit.templateId);
+  if (cfg) {
+    const { assetsDir, frames } = cfg;
+    const ubEntry = frames.ub ? getActionFrameEntry(`${assetsDir}/${frames.ub}`) : null;
+    const idleEntry = !ubEntry && frames.idle ? getActionFrameEntry(`${assetsDir}/${frames.idle}`) : null;
+    const chosenEntry = ubEntry || idleEntry;
+    if (chosenEntry) {
+      const isFacingLeft = typeof unit.facingDir === 'number' ? unit.facingDir < 0 : unit.side === 'enemy';
+      const flipClass = isFacingLeft ? '-scale-x-100' : '';
+      return `
+        <img
+          src="${chosenEntry.src}"
+          alt="${unit.name || unit.templateId} (UB)"
+          draggable="false"
+          class="w-36 h-36 sm:w-44 sm:h-44 object-contain select-none pointer-events-none ${flipClass}"
+        />
+      `;
+    }
+  }
+  return renderCharacterSpriteSVG(unit, false);
 }
 loadChibiSpriteSheet(0);
 loadActionFxSheet(0);

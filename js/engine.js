@@ -1,14 +1,59 @@
 // =========================================================================
 // BATTLE STATE, POSITIONING, 3-PHASE ACTION LOOP & COMBAT ENGINE
 // =========================================================================
+const STORAGE_KEY = 'aetherion_crest_shared_state_v1';
+
+function loadPersistedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (_) {}
+  return null;
+}
+
+function persistState() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        mode: state.mode,
+        dummyCount: state.dummyCount,
+        playerSelection: state.playerSelection,
+        enemySelection: state.enemySelection,
+        dummyEnemySelection: state.dummyEnemySelection,
+        sandboxSettings: state.sandboxSettings,
+      })
+    );
+  } catch (_) {}
+}
+
+const persistedState = loadPersistedState();
+
 const state = {
-  page: 'lobby', // 'lobby' | 'draft' | 'battle'
+  page: typeof window !== 'undefined' && window.__INITIAL_PAGE__ ? window.__INITIAL_PAGE__ : 'lobby', // 'lobby' | 'viewer' | 'draft' | 'battle' | 'dummy'
   draftTargetSide: 'player',
   draftNextSlot: 0,
-  mode: '4v4',
-  dummyCount: 4,
-  playerSelection: ['bram_ironclad', 'vespera_nightstep', 'mirella_hexthread', 'talia_dewsong'],
-  enemySelection: ['kaelen_ashblade', 'sylas_sunweaver', 'orin_pyrecaster', 'lyra_windpiercer'],
+  mode: persistedState?.mode || '4v4',
+  dummyCount: Number(persistedState?.dummyCount) || 4,
+  playerSelection:
+    Array.isArray(persistedState?.playerSelection) && persistedState.playerSelection.length
+      ? persistedState.playerSelection.slice(0, 4)
+      : ['bram_ironclad', 'vespera_nightstep', 'mirella_hexthread', 'talia_dewsong'],
+  enemySelection:
+    Array.isArray(persistedState?.enemySelection) && persistedState.enemySelection.length
+      ? persistedState.enemySelection.slice(0, 4)
+      : ['kaelen_ashblade', 'sylas_sunweaver', 'orin_pyrecaster', 'lyra_windpiercer'],
+  dummyEnemySelection:
+    Array.isArray(persistedState?.dummyEnemySelection) && persistedState.dummyEnemySelection.length
+      ? persistedState.dummyEnemySelection.slice(0, 4)
+      : ['training_dummy', 'training_dummy', 'training_dummy', 'training_dummy'],
+  sandboxSettings: {
+    disableUb: Boolean(persistedState?.sandboxSettings?.disableUb),
+    bossMode: Boolean(persistedState?.sandboxSettings?.bossMode),
+    noDeaths: Boolean(persistedState?.sandboxSettings?.noDeaths),
+    infiniteTp: Boolean(persistedState?.sandboxSettings?.infiniteTp),
+    roundNumber: Number(persistedState?.sandboxSettings?.roundNumber) || 1,
+  },
   selectedUnitId: null,
   speed: 1,
   paused: false,
@@ -16,11 +61,45 @@ const state = {
   ubPauseRemaining: 0,
 };
 
+const ANTI_STALL_INTERVAL_SEC = 30;
+
+function getAntiStallTier() {
+  return Math.max(0, Math.floor((Number(battle?.elapsedSec) || 0) / ANTI_STALL_INTERVAL_SEC));
+}
+
+function getAntiStallMinutes() {
+  return getAntiStallTier();
+}
+
+function getAntiStallSustainMultiplier() {
+  const tier = getAntiStallTier();
+  return Math.max(0.05, Math.pow(0.75, tier));
+}
+
+function getAntiStallDamageDealtMultiplier() {
+  const tier = getAntiStallTier();
+  return 1 + 0.25 * tier;
+}
+
+function getAntiStallDamageTakenMultiplier() {
+  const tier = getAntiStallTier();
+  return 1 + 0.10 * tier;
+}
+
+function getAntiStallArenaIntensity() {
+  const tier = getAntiStallTier();
+  return Math.min(1, tier * 0.16);
+}
+
 let battle = {
   running: false,
   ended: false,
+  elapsedSec: 0,
   timeRemaining: BATTLE_DURATION_SEC,
-  units: [],
+  antiStallMinute: 0,
+  antiStallTier: 0,  units: [],
+  fields: [],
+  pendingHits: [],
   popups: [],
   fxList: [],
   logs: [],
@@ -30,6 +109,9 @@ let battle = {
 
 function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null) {
   const tpl = getTemplateById(templateId);
+  if (!tpl) {
+    throw new Error(`Missing character template for "${templateId}"`);
+  }
   const zoneObj = POSITION_ZONES.find((z) => z.id === (customZoneOverride || tpl.positionZone)) || POSITION_ZONES[3];
 
   const unit = {
@@ -44,6 +126,8 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
     distance: tpl.distance ?? zoneObj.rangeCenter,
     attackRange: typeof tpl.attackRange === 'number' ? tpl.attackRange : null,
     delayedEntry: Boolean(tpl.delayedEntry),
+    lateEntranceTimerSec: typeof tpl.lateEntranceTimerSec === 'number' ? tpl.lateEntranceTimerSec : null,
+    lateEntranceTriggered: false,
     enteringBattle: false,
     alive: true,
 
@@ -52,39 +136,36 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
     shield: 0,
     magicShield: 0,
     physicalShield: 0,
-    patk: tpl.stats.patk || 0,
-    matk: tpl.stats.matk || 0,
-    pcrit: tpl.stats.pcrit || 0,
-    mcrit: tpl.stats.mcrit || 0,
-    pdef: tpl.stats.pdef || 0,
-    mdef: tpl.stats.mdef || 0,
-    ppen: tpl.stats.ppen || 0,
-    mpen: tpl.stats.mpen || 0,
-    actionSpeed: tpl.stats.actionSpeed || 1.0,
-    dodge: tpl.stats.dodge || 0,
-    accuracy: tpl.stats.accuracy || 0,
-    hpRecoveryRate: tpl.stats.hpRecoveryRate || 0,
-    tpRecoveryRate: tpl.stats.tpRecoveryRate || 0,
-    waveHpRecovery: tpl.stats.waveHpRecovery || 0,
-    waveTpRecovery: tpl.stats.waveTpRecovery || 0,
-    hpReduceRate: tpl.stats.hpReduceRate || 0,
-    tpReduceRate: tpl.stats.tpReduceRate || 0,
-    moveSpeed: tpl.stats.moveSpeed || 240,
-    critRate:
-      typeof tpl.stats.critRate === 'number'
-        ? tpl.stats.critRate
-        : Math.min(0.95, ((tpl.damageType === 'magical' ? tpl.stats.mcrit : tpl.stats.pcrit) || 0) / 2000),
-    critMult: tpl.stats.critMult || 2.0,
-    tpGainRate:
-      typeof tpl.stats.tpGainRate === 'number'
-        ? tpl.stats.tpGainRate
-        : 1 + (tpl.stats.tpRecoveryRate || 0) / 100,
+    shieldEntries: [],
+    patk: tpl.stats.patk ?? 0,
+    matk: tpl.stats.matk ?? 0,
+    pdef: tpl.stats.pdef ?? 0,
+    mdef: tpl.stats.mdef ?? 0,
+    ppen: tpl.stats.ppen ?? 0,
+    mpen: tpl.stats.mpen ?? 0,
+    actionSpeed: tpl.stats.actionSpeed ?? 1.0,
+    dodge: tpl.stats.dodge ?? 0,
+    accuracy: tpl.stats.accuracy ?? 0,
+    effectiveMaxHp: tpl.stats.effectiveMaxHp ?? tpl.stats.maxHp,
+    rankLevelMultiplier: Math.max(0.7, tpl.stats.rankLevelMultiplier ?? 1.0),
+    hpRecoveryRate: tpl.stats.hpRecoveryRate ?? 0,
+    tp_recovery_rate: tpl.stats.tp_recovery_rate ?? tpl.stats.tpRecoveryRate ?? 0,
+    tpRecoveryRate: tpl.stats.tp_recovery_rate ?? tpl.stats.tpRecoveryRate ?? 0,
+    waveHpRecovery: tpl.stats.waveHpRecovery ?? 0,
+    wave_tp_recovery: tpl.stats.wave_tp_recovery ?? tpl.stats.waveTpRecovery ?? 0,
+    waveTpRecovery: tpl.stats.wave_tp_recovery ?? tpl.stats.waveTpRecovery ?? 0,
+    hpReduceRate: tpl.stats.hpReduceRate ?? 0,
+    tp_reduce_rate: tpl.stats.tp_reduce_rate ?? tpl.stats.tpReduceRate ?? 0,
+    tpReduceRate: tpl.stats.tp_reduce_rate ?? tpl.stats.tpReduceRate ?? 0,
+    moveSpeed: tpl.stats.moveSpeed ?? 240,    critRate: 0.20,
+    critMult: 1.5,
     damageType: tpl.damageType,
 
     tp: 0,
-    openingLoop: [...tpl.openingLoop],
-    mainLoop: [...tpl.mainLoop],
-    inOpening: tpl.openingLoop.length > 0,
+    openingLoop: [...(tpl.openingLoop || [])],
+    mainLoop: [...(tpl.mainLoop || [])],
+    inOpening: Array.isArray(tpl.openingLoop) && tpl.openingLoop.length > 0,
+
     loopIndex: 0,
     actionGauge: 0,
     atkStacks: 0,
@@ -98,9 +179,10 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
     queuedAction: null,    speechBubble: null,
     ccInterruptCount: 0,
 
-    ub: tpl.ub,
-    autoSkills: tpl.autoSkills,
-    passives: tpl.passives,
+    ub: tpl.ub || null,
+    autoSkills: tpl.autoSkills || {},
+    passives: Array.isArray(tpl.passives) ? tpl.passives : [],
+
     auraTimer: 0,
 
     buffs: [],
@@ -123,59 +205,14 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
   };
 
   for (const p of unit.passives) {
-    if (p.type === 'battle_start') {
-      if (unit.templateId === 'bram_ironclad') {
-        unit.buffs.push({ type: 'pdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'kaelen_ashblade') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'vespera_nightstep') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'sylas_sunweaver') {
-        unit.buffs.push({ type: 'mdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'mirella_hexthread') {
-        unit.buffs.push({ type: 'matkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'orin_pyrecaster') {
-        unit.buffs.push({ type: 'matkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'lyra_windpiercer') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'talia_dewsong') {
-        unit.buffs.push({ type: 'matkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'garrick_stoneguard') {
-        unit.buffs.push({ type: 'pdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'seraphina_dawnblade') {
-        unit.buffs.push({ type: 'patkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'zephyr_shadowstep') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'aurelia_starcaller') {
-        unit.buffs.push({ type: 'mdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'corvus_voidweaver') {
-        unit.buffs.push({ type: 'matkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'ignis_emberheart') {
-        unit.buffs.push({ type: 'matkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'sylvia_frostbow') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'elara_moonbloom') {
-        unit.buffs.push({ type: 'matkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'yukari') {
-        unit.buffs.push({ type: 'mdefUp', val: 0.32, remaining: 999 });
-      } else if (unit.templateId === 'llima') {
-        unit.buffs.push({ type: 'pdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'ninon') {
-        unit.buffs.push({ type: 'patkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'nozomi') {
-        unit.buffs.push({ type: 'pdefUp', val: 0.30, remaining: 999 });
-      } else if (unit.templateId === 'tamaki') {
-        unit.buffs.push({ type: 'patkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'monica') {
-        unit.buffs.push({ type: 'patkUp', val: 0.20, remaining: 999 });
-      } else if (unit.templateId === 'kyouka') {
-        unit.buffs.push({ type: 'matkUp', val: 0.22, remaining: 999 });
-      } else if (unit.templateId === 'tsumugi') {
-        unit.buffs.push({ type: 'pdefUp', val: 0.30, remaining: 999 });
-      }
+    if (p.type === 'battle_start' && p.buff && p.buff.type) {
+      unit.buffs.push({
+        type: p.buff.type,
+        val: p.buff.val ?? 0,
+        remaining: p.buff.durationSec ?? 999,
+      });
     }
   }
-
   return unit;
 }
 
@@ -276,12 +313,48 @@ function applySmartEnemyStrategy() {
   return strategy;
 }
 
+function getRouteUrl(pageName) {
+  const prefix =
+    typeof window !== 'undefined' && typeof window.__ROUTE_PREFIX__ === 'string'
+      ? window.__ROUTE_PREFIX__
+      : '';
+  const routes = {
+    lobby: `${prefix}index.html`,
+    viewer: `${prefix}pages/character/`,
+    draft: `${prefix}pages/battle/`,
+    battle: `${prefix}pages/battle/live/`,
+    dummy: `${prefix}pages/dummy/`,
+    dummy_live: `${prefix}pages/dummy/live/`,
+  };
+  return routes[pageName] || `${prefix}index.html`;
+}
+
+function syncPageNavigation(pageName) {
+  persistState();
+  const targetUrl = getRouteUrl(pageName);
+  const currentPage =
+    typeof window !== 'undefined' && window.__INITIAL_PAGE__
+      ? window.__INITIAL_PAGE__
+      : 'lobby';
+  if (currentPage !== pageName) {
+    window.location.href = targetUrl;
+    return true;
+  }
+  return false;
+}
+
 function navigateToPage(pageName) {
   state.page = pageName;
-  if (pageName === 'battle') {
+  if (typeof syncPageNavigation === 'function' && syncPageNavigation(pageName)) {
+    return;
+  }
+  if (pageName === 'battle' || pageName === 'dummy') {
     state.paused = false;
     state.ubPauseRemaining = 0;
-    if (state.mode === '4v4') {
+    if (pageName === 'dummy') {
+      state.mode = 'dummy';
+      initBattle({ autoStart: true });
+    } else if (state.mode === '4v4') {
       const strat = applySmartEnemyStrategy();
       initBattle({ autoStart: true });
       if (strat && typeof addLog === 'function') {
@@ -300,8 +373,11 @@ function navigateToPage(pageName) {
 }
 
 function initBattle(opts = {}) {
-  const autoStart = opts.autoStart ?? state.page === 'battle';
+  const autoStart = opts.autoStart ?? (state.page === 'battle' || state.page === 'dummy');
   const units = [];
+  if (!Array.isArray(state.playerSelection) || state.playerSelection.length === 0) {
+    state.playerSelection = ['orin_pyrecaster'];
+  }
   const sortedPlayer = [...state.playerSelection].sort((a, b) => {
     const za = POSITION_ZONES.find((p) => p.id === getTemplateById(a).positionZone)?.rangeCenter ?? 465;
     const zb = POSITION_ZONES.find((p) => p.id === getTemplateById(b).positionZone)?.rangeCenter ?? 465;
@@ -313,12 +389,32 @@ function initBattle(opts = {}) {
   });
 
   if (state.mode === 'dummy') {
+    const count = Math.max(1, Math.min(4, Number(state.dummyCount) || 4));
+    state.dummyCount = count;
     const dummyZones = ['vanguard', 'frontline', 'center', 'backline'];
-    for (let i = 0; i < state.dummyCount; i++) {
-      const zOverride = state.dummyCount === 1 ? 'vanguard' : dummyZones[i % dummyZones.length];
-      units.push(createCombatUnit('training_dummy', 'enemy', i, zOverride));
+    const customEnemies = Array.isArray(state.dummyEnemySelection) && state.dummyEnemySelection.length > 0
+      ? state.dummyEnemySelection.slice(0, count)
+      : [];
+    for (let i = 0; i < count; i++) {
+      const zOverride = count === 1 ? 'vanguard' : dummyZones[i % dummyZones.length];
+      const tplId = customEnemies[i] || 'training_dummy';
+      const u = createCombatUnit(tplId, 'enemy', i, zOverride);
+      if (state.sandboxSettings?.disableUb) {
+        u.ub = null;
+      }
+      if (state.sandboxSettings?.bossMode) {
+        const roundScale = 1 + Math.max(0, (Number(state.sandboxSettings?.roundNumber) || 1) - 1) * 0.25;
+        u.maxHp = Math.round(u.maxHp * 3.5 * roundScale);
+        u.hp = u.maxHp;
+        u.patk = Math.round(u.patk * 1.45 * roundScale);
+        u.matk = Math.round(u.matk * 1.45 * roundScale);
+        u.pdef = Math.round(u.pdef * 1.35);
+        u.mdef = Math.round(u.mdef * 1.35);
+      }
+      units.push(u);
     }
   } else {
+
     const sortedEnemy = [...state.enemySelection].sort((a, b) => {
       const za = POSITION_ZONES.find((p) => p.id === getTemplateById(a).positionZone)?.rangeCenter ?? 465;
       const zb = POSITION_ZONES.find((p) => p.id === getTemplateById(b).positionZone)?.rangeCenter ?? 465;
@@ -334,16 +430,24 @@ function initBattle(opts = {}) {
   if (autoStart) {
     for (const u of units) {
       const rc = getUnitRangeCenter(u);
-      if (u.delayedEntry) {
+      const hasScheduledLateEntry = typeof u.lateEntranceTimerSec === 'number';
+      if (hasScheduledLateEntry) {
+        u.hiddenUntilLateEntry = true;
+        u.enteringBattle = false;
+        u.posX = u.side === 'player' ? -1150 : 1150;
+        u.visualX = u.side === 'player' ? -25 : 125;
+        u.animState = 'idle';
+      } else if (u.delayedEntry) {
         u.posX = u.side === 'player' ? -rc - 1250 : rc + 1250;
         u.visualX = u.side === 'player' ? -18 : 118;
         u.enteringBattle = true;
+        u.animState = 'walk';
       } else {
         u.posX = u.side === 'player' ? -rc - 650 : rc + 650;
         u.visualX = u.side === 'player' ? -8 : 108;
         u.enteringBattle = false;
+        u.animState = 'walk';
       }
-      u.animState = 'walk';
     }
   }
 
@@ -355,8 +459,12 @@ function initBattle(opts = {}) {
   battle = {
     running: autoStart,
     ended: false,
+    elapsedSec: 0,
     timeRemaining: BATTLE_DURATION_SEC,
+    antiStallMinute: 0,
     units,
+    fields: [],
+    pendingHits: [],
     popups: [],
     fxList: [],
     logs: [],
@@ -405,6 +513,21 @@ function isUnitSilenced(unit) {
   return unit.debuffs.some((d) => d.type === 'silence');
 }
 
+function isUnitCharmed(unit) {
+  return Boolean(unit && Array.isArray(unit.debuffs) && unit.debuffs.some((d) => d.type === 'charm' && (d.remaining ?? 0) > 0));
+}
+
+function isGsEquipped(unit) {
+  return Boolean(unit && unit.gsEquipped);
+}
+
+function getActiveSkillDefForStep(unit, stepKey) {
+  if (isGsEquipped(unit) && unit.ub) {
+    if (stepKey === 'skill1' && unit.ub.gsSkill1) return unit.ub.gsSkill1;
+    if (stepKey === 'skill2' && unit.ub.gsSkill2) return unit.ub.gsSkill2;
+  }
+  return unit.autoSkills?.[stepKey] || unit.autoSkills?.auto;
+}
 function interruptActiveWindupIfAny(unit, ccReason) {
   if (!unit || !unit.alive) return;
   if (unit.actionPhase === 'WINDUP' && unit.queuedAction) {
@@ -447,21 +570,42 @@ function getEffectiveStats(unit) {
       pdefMult += b.val;
       mdefMult += b.val;
     }
-    if (b.type === 'pdefUp') pdefMult += b.val;
+    if (b.type === 'magicDmgReduction') {
+      mdefMult += b.val;
+    }    if (b.type === 'pdefUp') pdefMult += b.val;
     if (b.type === 'mdefUp') mdefMult += b.val;
     if (b.type === 'haste') hasteMult += b.val;
     if (b.type === 'healUp') healMult += b.val;
     if (b.type === 'critUp') bonusCrit += b.val;
   }
 
+  if (Array.isArray(battle.fields)) {
+    for (const f of battle.fields) {
+      if (f && f.kind === 'jhita_pirate_zone' && f.side === unit.side) {
+        const centerX = typeof f.x === 'number' ? f.x : 0;
+        const dist = Math.abs((unit.posX ?? 0) - centerX);
+        if (dist <= (f.range ?? 200)) {
+          patkMult += f.patkPct ?? 0;
+        }
+      }
+      if (f.remaining > 0 && f.side === unit.side && Math.abs((unit.posX ?? 0) - f.x) <= f.range) {
+        if (f.matkPct) matkMult += f.matkPct;
+      }
+    }
+  }
   for (const d of unit.debuffs) {
     if (d.type === 'matkDown') matkMult = Math.max(0.25, matkMult - d.val);
     if (d.type === 'defDown') pdefMult = Math.max(0.25, pdefMult - d.val);
     if (d.type === 'mdefDown') mdefMult = Math.max(0.25, mdefMult - d.val);
     if (d.type === 'slow') hasteMult = Math.max(0.35, hasteMult - d.val);
+    if (d.type === 'curseBloom') {
+      const stacks = Math.max(1, Math.min(10, Math.round(Number(d.stacks) || 1)));
+      const perSlow = Number(d.slowPct ?? 0.03);
+      hasteMult = Math.max(0.35, hasteMult - stacks * perSlow);
+    }
   }
-
-  const baseHealMult = 1 + (unit.hpRecoveryRate || 0) / 100;
+  const hpRecoveryMult = getHpRecoveryMultiplier(unit);
+  const shieldRecoveryMult = 1 + ((hpRecoveryMult - 1) * 0.35);
   return {
     patk: unit.patk * patkMult,
     matk: unit.matk * matkMult,
@@ -472,10 +616,10 @@ function getEffectiveStats(unit) {
     dodge: unit.dodge || 0,
     accuracy: unit.accuracy || 0,
     hasteMult,
-    healMult: healMult * baseHealMult,
+    healMult: healMult * hpRecoveryMult,
+    shieldMult: (1 + (healMult - 1) * 0.5) * shieldRecoveryMult,
     critRate: Math.min(0.95, unit.critRate + bonusCrit),
-  };
-}
+  };}
 
 function getEngagementPosition(unit) {
   const allies = getLivingUnits(unit.side);
@@ -518,9 +662,7 @@ function updateFrontShiftAndVisualPositions(dt, isEntrance = false) {
       u.posX = u.side === 'player' ? -rc : rc;
       u.visualX = 50 + (u.posX / 1000) * 40;
     }
-    if (!u.alive) continue;
-
-    let isMoving = false;
+    if (!u.alive || u.hiddenUntilLateEntry || u.exitedForUbRejoin) continue;    let isMoving = false;
     if (isEntrance) {
       if (u.enteringBattle) {
         u.targetVisualX = 50 + (u.posX / 1000) * 40;
@@ -540,27 +682,60 @@ function updateFrontShiftAndVisualPositions(dt, isEntrance = false) {
     }
 
     if (u.enteringBattle) {
+      const foes = getLivingUnits(u.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle && !e.hiddenUntilLateEntry && !e.exitedForUbRejoin);
+      const nearestFoe = foes.length
+        ? [...foes].sort((a, b) => Math.abs((a.posX ?? 0) - (u.posX ?? 0)) - Math.abs((b.posX ?? 0) - (u.posX ?? 0)))[0]
+        : null;
       const homeX = u.side === 'player' ? -rc : rc;
-      const diff = homeX - u.posX;
-      const rushSpeed = 980;
+      const collisionGap = u.rejoinCastSkill1OnArrival ? 55 : Math.max(65, Math.min(130, getUnitAttackRange(u) * 0.45));
+      const targetX = nearestFoe
+        ? (u.side === 'player' ? (nearestFoe.posX ?? 0) - collisionGap : (nearestFoe.posX ?? 0) + collisionGap)
+        : homeX;
+      const diff = targetX - u.posX;
+      const rushSpeed = 960;
       const step = Math.sign(diff) * Math.min(Math.abs(diff), rushSpeed * dt);
       u.posX += step;
-      u.targetVisualX = 50 + (u.posX / 1000) * 40;
-      u.visualX += (u.targetVisualX - u.visualX) * Math.min(1, dt * 12);
+      u.targetVisualX = Math.max(6, Math.min(94, 50 + (u.posX / 1000) * 40));
+      u.visualX += (u.targetVisualX - u.visualX) * Math.min(1, dt * 11);
       u.animState = 'walk';
 
-      if (Math.abs(homeX - u.posX) <= 8) {
-        u.posX = homeX;
+      const collidedWithEnemy = nearestFoe
+        ? Math.abs((nearestFoe.posX ?? 0) - u.posX) <= collisionGap + 12
+        : Math.abs(homeX - u.posX) <= 10;
+
+      if (collidedWithEnemy) {
+        u.posX = targetX;
         u.enteringBattle = false;
-        addLog('skill', `💨 ${u.name} rushed late into the frontline!`);
-        if (battle.running && u.actionPhase === 'IDLE') {
+        if (u.rejoinCastSkill1OnArrival && u.autoSkills?.skill1 && battle.running) {
+          u.rejoinCastSkill1OnArrival = false;
+          const s1Def = u.autoSkills.skill1;
+          const baseWindup = s1Def.windupSec ?? 0.34;
+          const baseFollow = s1Def.followThroughSec ?? 0.38;
+          const windupSec = Math.max(PACE_CONFIG.minWindupSec, baseWindup * PACE_CONFIG.phaseDurationMultiplier);
+          const followThroughSec = Math.max(PACE_CONFIG.minFollowThroughSec, baseFollow * PACE_CONFIG.phaseDurationMultiplier);
+          u.queuedAction = {
+            kind: 'skill',
+            stepKey: 'skill1',
+            skillDef: s1Def,
+            label: s1Def.name,
+            callout: s1Def.callout || s1Def.name,
+            windupSec,
+            followThroughSec,
+          };
+          u.actionPhase = 'WINDUP';
+          u.phaseTimer = 0;
+          u.phaseDuration = windupSec;
+          u.activeAnimKey = 'skill1';
+          u.animState = 'windup';
+          setUnitAnim(u, 'windup', windupSec);
+        } else if (u.actionPhase === 'IDLE' && !u.queuedAction && battle.running) {
           stepPredeterminedLoop(u);
         }
       }
       continue;
     }
 
-    const enemies = getLivingUnits(u.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle);
+    const enemies = getLivingUnits(u.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle && !e.hiddenUntilLateEntry && !e.exitedForUbRejoin);
     if (battle.running && enemies.length > 0 && !isUnitIncapacitated(u)) {
       const nearestEnemy = [...enemies].sort(
         (a, b) => Math.abs((a.posX ?? 0) - u.posX) - Math.abs((b.posX ?? 0) - u.posX)
@@ -608,7 +783,12 @@ function updateFrontShiftAndVisualPositions(dt, isEntrance = false) {
 }
 
 function selectTargets(attacker, rule, count = 1, maxRange = 750) {
-  const enemies = getLivingUnits(attacker.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle);
+  const targetSide = isUnitCharmed(attacker)
+    ? attacker.side
+    : attacker.side === 'player'
+    ? 'enemy'
+    : 'player';
+  const enemies = getLivingUnits(targetSide).filter((e) => !e.enteringBattle && (!isUnitCharmed(attacker) || e.uid !== attacker.uid));
   if (!enemies.length) return [];
 
   const taunters = enemies.filter((e) =>
@@ -699,25 +879,131 @@ function selectAllies(caster, rule, count = 1, maxRange = 200) {
   return allies.slice(0, count);
 }
 
-function gainTp(unit, rawAmount, showSkillPopup = false) {
-  if (!unit || !unit.alive || rawAmount <= 0) return 0;
+function getEffectiveTpRecoveryRate(unit) {
+  const baseRate = unit?.tp_recovery_rate ?? unit?.tpRecoveryRate ?? 0;
+  let buffBonus = 0;
+  let debuffPenalty = 0;
+
+  if (Array.isArray(unit?.buffs)) {
+    for (const b of unit.buffs) {
+      if (b.type === 'tpGainUp' || b.type === 'tpRecoveryUp') {
+        const v = Number(b.val) || 0;
+        buffBonus += v <= 2 ? v * 100 : v;
+      }
+    }
+  }
+  if (Array.isArray(battle?.fields)) {
+    for (const f of battle.fields) {
+      if (f.remaining > 0 && f.side === unit.side && Math.abs((unit.posX ?? 0) - f.x) <= f.range) {
+        if (f.tpGainPct) {
+          buffBonus += f.tpGainPct <= 2 ? f.tpGainPct * 100 : f.tpGainPct;
+        }
+      }
+    }
+  }
+  if (Array.isArray(unit?.debuffs)) {
+    for (const d of unit.debuffs) {
+      if (d.type === 'tpGainDown' || d.type === 'tpRecoveryDown') {
+        const v = Number(d.val) || 0;
+        debuffPenalty += v <= 2 ? v * 100 : v;
+      }
+    }
+  }
+
+  return baseRate + buffBonus - debuffPenalty;
+}
+
+function getTpGainMultiplier(unit) {
+  return Math.max(0, 1 + getEffectiveTpRecoveryRate(unit) / 100);
+}
+
+function gainTp(unit, rawAmount, showSkillPopup = false, extraMultiplier = 1.0) {
+  if (!unit || !unit.alive || unit.isSummon || rawAmount <= 0) return 0;
   const before = unit.tp;
-  const gained = Math.round(rawAmount * unit.tpGainRate);
+  const tpGainMult = getTpGainMultiplier(unit);
+  const gained = rawAmount * tpGainMult * extraMultiplier;
   unit.tp = Math.min(MAX_TP, unit.tp + gained);
   const actual = unit.tp - before;
   if (actual > 0) {
     unit.statsTracked.tpGained += actual;
+    if (isGsEquipped(unit)) {
+      const extendRatio = Number(unit.gsTpExtendRatio ?? unit.ub?.gsTpExtendRatio ?? 1.0);
+      const addedFuel = actual * Math.max(0, extendRatio);
+      if (addedFuel > 0) {
+        unit.gsExtensionTpBonus = Math.min(MAX_TP * 2, (unit.gsExtensionTpBonus || 0) + addedFuel);
+      }
+    }
     // Only show TP gain popup for dedicated TP-granting skills/passives
     if (showSkillPopup === true) {
       spawnPopup(
         unit,
-        `+${actual} TP`,
+        `+${Math.round(actual)} TP`,
         'pcrd-num-tp font-mono-num text-base sm:text-lg',
         -46
       );
     }
   }
-  return actual;
+  return actual;}
+
+function grantActionTp(unit) {
+  if (!unit || !unit.alive || unit.isSummon) return 0;
+  if (Array.isArray(unit.debuffs) && unit.debuffs.some((d) => d.type === 'actionTpBlock')) {
+    return 0;
+  }
+  return gainTp(unit, BASE_ACTION_TP, false);
+}
+
+function getEffectiveHpRecoveryRate(unit) {
+  if (!unit) return 0;
+  let rate = unit.hp_recovery_rate ?? unit.hpRecoveryRate ?? 0;
+  for (const b of unit.buffs || []) {
+    if (b.type === 'hpRecoveryUp') rate += b.val || 0;
+  }
+  for (const d of unit.debuffs || []) {
+    if (d.type === 'hpRecoveryDown') rate -= d.val || 0;
+  }
+  return rate;
+}
+
+function getHpRecoveryMultiplier(unit) {
+  return 1 + getEffectiveHpRecoveryRate(unit) / 100;
+}
+
+function getModeLifestealModifier() {
+  const mod = battle?.modeLifestealModifier ?? battle?.mode_lifesteal_modifier ?? state?.modeLifestealModifier;
+  return typeof mod === 'number' && Number.isFinite(mod) ? mod : 1.0;
+}
+
+function applyWaveTpRecovery(units = battle.units) {
+  if (!Array.isArray(units)) return;
+  for (const unit of units) {
+    if (!unit || !unit.alive || unit.isSummon) continue;
+    const waveRec = unit.wave_tp_recovery ?? unit.waveTpRecovery ?? 0;
+    if (waveRec > 0) {
+      unit.tp = Math.min(MAX_TP, unit.tp + waveRec);
+    }
+  }
+}
+
+function applyWaveHpRecovery(units = battle.units, label = 'Wave Recovery') {
+  if (!Array.isArray(units)) return;
+  for (const unit of units) {
+    if (!unit || !unit.alive) continue;
+    const baseWaveHp = unit.wave_hp_recovery ?? unit.waveHpRecovery ?? 0;
+    if (baseWaveHp > 0) {
+      const waveHeal = baseWaveHp * getHpRecoveryMultiplier(unit);
+      const before = unit.hp;
+      unit.hp = Math.min(unit.maxHp, unit.hp + waveHeal);
+      const actualHeal = unit.hp - before;
+      if (actualHeal > 0) {
+        const rounded = Math.round(actualHeal);
+        spawnPopup(unit, `+${rounded}`, 'pcrd-num-heal font-mono-num text-2xl sm:text-3xl', -18);
+        if (label) {
+          addLog('heal', `${unit.name} recovered ${rounded} HP (${label}).`);
+        }
+      }
+    }
+  }
 }
 
 function spawnPopup(unit, text, className = 'text-white font-bold text-xs', offsetY = 0) {
@@ -762,6 +1048,10 @@ function resolveActionFxKey(unit, kind, isUb = false) {
     monica: 'kaelen',
     kyouka: 'orin',
     tsumugi: 'mirella',
+    christina_kimura: 'kaelen',
+    neneka_okada: 'mirella',
+    rino_ikeda: 'lyra',
+    inori_sakamoto: 'bram',
     training_dummy: 'dummy',
   };
   const p = prefixMap[unit?.templateId] || 'bram';
@@ -903,7 +1193,54 @@ function showUbCutscene(caster, affectedUnits = []) {
   const kind = caster.ub.cutsceneKind || 'single_strike';
   const isSupport = kind === 'ally_support';
   const profile = getUbImpactProfile(caster);
-  const durSec = Math.max(1.25, (caster.ub.windupSec || 0.48) * PACE_CONFIG.phaseDurationMultiplier + 0.55);
+  const cutinSec = 0.78;
+  const dimensionSec = Math.max(2.1, (caster.ub.windupSec || 0.48) * PACE_CONFIG.phaseDurationMultiplier + 1.35);
+  const durSec = cutinSec;
+
+  const ubAction = caster.ub?.action || '';
+  const hasRange = typeof caster.ub?.range === 'number' || typeof caster.ub?.aoeRange === 'number';
+  const rawRangeVal = typeof caster.ub?.range === 'number' ? caster.ub.range : (caster.ub?.aoeRange || 0);
+  const isSupportUb =
+    isSupport ||
+    ubAction === 'ub_hourglass_paradox' ||
+    ubAction === 'ub_nozomi_idol_stage' ||
+    ubAction === 'ub_sanctuary_dew' ||
+    ubAction === 'ub_magic_barrier_all';
+  const hasDebuff =
+    ubAction === 'ub_hourglass_paradox' ||
+    ubAction === 'ub_phantom_severance' ||
+    ubAction === 'ub_tamaki_cat_strike' ||
+    ubAction === 'ub_cataclysmic_meteor' ||
+    ubAction === 'ub_tsumugi_capture_web' ||
+    Boolean(caster.ub?.desc && /shred|slow|silence|stun|burn|debuff/i.test(caster.ub.desc));
+  const isPhysicalDashUb =
+    caster.damageType !== 'magical' &&
+    !isSupportUb &&
+    hasRange &&
+    ubAction !== 'ub_ninon_frontline_aoe' &&
+    ubAction !== 'ub_rino_arrow_rain' &&
+    ubAction !== 'ub_lyra_piercing_arrow' &&
+    caster.templateId !== 'ninon' &&
+    caster.templateId !== 'rino_ikeda' &&
+    caster.templateId !== 'lyra_windpiercer';
+  const customMagicUbStyle =
+    caster.damageType === 'magical' && !isSupportUb
+      ? ubAction === 'ub_kyouka_cosmo_flash' || caster.templateId === 'kyouka'
+        ? 'hydro_beam'
+        : ubAction === 'ub_cataclysmic_meteor' && caster.templateId === 'ignis_emberheart'
+        ? 'sky_heat'
+        : ubAction === 'ub_cataclysmic_meteor'
+        ? 'meteor'
+        : 'custom_magic'
+      : null;
+
+  const dimensionTheme = isSupportUb
+    ? 'theme-sanctuary'
+    : caster.damageType === 'magical'
+    ? 'theme-arcane'
+    : kind === 'aoe_offense'
+    ? 'theme-tempest'
+    : 'theme-crimson';
 
   // Compute dynamic camera framing midpoint (caster + affected targets)
   const focusUnits = [caster, ...affectedUnits.filter((u) => u && u.alive)];
@@ -913,15 +1250,34 @@ function showUbCutscene(caster, affectedUnits = []) {
   const cameraOriginX = Math.max(20, Math.min(80, avgX));
 
   battle.cutscene = {
-    remaining: durSec,
+    remaining: cutinSec,
+    cutinSec,
+    dimensionRemaining: dimensionSec,
+    dimensionDuration: dimensionSec,
+    dimensionTheme,
+    ubAction,
+    aoeRange: caster.ub?.aoeRange || caster.ub?.range || 400,
+    isSupportUb,
+    hasDebuff,
+    isPhysicalDashUb,
+    dashRangePct: Math.max(10, Math.min(36, (rawRangeVal / 1000) * 32)),
+    customMagicUbStyle,
+    customCutsceneStyle:
+      caster.ub?.customCutsceneStyle ||
+      (ubAction === 'ub_lyra_piercing_arrow' ? 'lyra_piercing_arrow' : null),
+    volleyPulse: 0,
+    volleyPulseAge: 0,
+    strikeStarted: false,
+    ubName: caster.ub.name,
+    casterName: caster.name,
     casterUid: caster.uid,
     affectedUids: affectedUnits.filter(Boolean).map((u) => u.uid),
     cameraOriginX,
-    cameraScale: profile.zoom,
+    cameraScale: Math.max(1.34, (profile.zoom || 1.24) + 0.1),
     impactStyle: profile.style,
   };
-  // Pause other combatants while the Union Burst cutscene & impact play out
-  state.ubPauseRemaining = Math.max(state.ubPauseRemaining, durSec * 0.85);
+  // Pause other combatants while the Union Burst dimension & impact play out
+  state.ubPauseRemaining = Math.max(state.ubPauseRemaining, dimensionSec * 0.65);
 
   const effectSummary = isSupport
     ? 'ALLIED BUFF / HEAL BURST'
@@ -942,7 +1298,7 @@ function showUbCutscene(caster, affectedUnits = []) {
       <div class="ub-manga-band ${isSupport ? 'is-support' : ''} relative w-full h-44 sm:h-56 flex items-center justify-center px-6 sm:px-16 overflow-hidden" data-cutscene-dur="${durSec.toFixed(2)}s">
         <div class="relative z-10 max-w-5xl w-full flex ${isPlayer ? 'flex-row' : 'flex-row-reverse'} items-center justify-between gap-4 sm:gap-10">
           <div class="ub-manga-model ${modelDirClass} chibi-closeup-sprite shrink-0 drop-shadow-[0_12px_18px_rgba(0,0,0,0.65)]" data-cutscene-dur="${durSec.toFixed(2)}s">
-            ${renderCharacterSpriteSVG(caster, false)}
+            ${typeof renderUbCutsceneSprite === 'function' ? renderUbCutsceneSprite(caster) : renderCharacterSpriteSVG(caster, false)}
           </div>
           <div class="ub-manga-title-wrap ${titleDirClass} flex-1 ${isPlayer ? 'text-right' : 'text-left'}" data-cutscene-dur="${durSec.toFixed(2)}s">
             <div class="inline-block px-3 py-0.5 bg-zinc-950 text-amber-300 text-[10px] sm:text-xs font-black uppercase tracking-widest border-2 border-white shadow-md mb-1.5">
@@ -978,6 +1334,11 @@ function showUbCutscene(caster, affectedUnits = []) {
 function dealDamage(attacker, defender, rawMultiplier, damageType, options = {}) {
   if (!defender || !defender.alive) return 0;
 
+  if (damageType === 'physical' && defender.buffs.some((b) => b.type === 'physImmune')) {
+    spawnPopup(defender, 'IMMUNE', 'text-amber-200 font-extrabold text-sm sm:text-base', -16);
+    return 0;
+  }
+
   const atkEff = getEffectiveStats(attacker);
   const defEff = getEffectiveStats(defender);
 
@@ -1000,9 +1361,6 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
 
     if (dodged) {
       spawnPopup(defender, 'MISS', 'text-slate-200 font-extrabold text-sm sm:text-base', -16);
-      if (options.baseHitTp) {
-        gainTp(attacker, options.baseHitTp, false);
-      }
       return 0;
     }
   }
@@ -1017,53 +1375,106 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   const conditionalBonus = options.conditionalBonus || 0;
   const baseDamage = rawMultiplier * currentAtk + skillCoeff * (skillLevel + 1) + conditionalBonus;
 
-  const critChance = Math.min(0.95, atkEff.critRate + (options.bonusCrit || 0));
-  const isCrit = Math.random() < critChance;
-  const critMultiplier = isCrit ? (options.critMultOverride ?? attacker.critMult) : 1;
-  const damageDealtMultiplier = 1 + (options.damageDealtBonus || 0);
+  const galePassive = Array.isArray(attacker.passives)
+    ? attacker.passives.find((p) => p && p.type === 'on_skill_or_ub_hit')
+    : null;
+  const markStackPct = galePassive?.stackPct ?? 0.01;
+  const markMaxPct = galePassive?.maxPct ?? 0.50;
+  const existingMark = Array.isArray(defender.debuffs)
+    ? defender.debuffs.find((d) => d && d.type === 'lyraMark' && d.sourceUid === attacker.uid)
+    : null;
+  const activeMarkBonus = existingMark
+    ? Math.min(markMaxPct, (existingMark.stacks || 0) * markStackPct)
+    : 0;
 
-  // Master Formula: floor((Base Damage * Crit Multiplier * Damage Dealt Multiplier) / (1 + max(0, Effective Defense) / 100)) - Damage Barriers
+  const canApplyMark =
+    Boolean(galePassive) &&
+    (Boolean(options.isSkillOrUb) || (Boolean(options.isAutoAttack) && Boolean(galePassive.stackOnAuto)));
+
+  if (canApplyMark) {
+    const addStacks = Math.max(0, Math.round(options.markStacks ?? 1));
+    if (addStacks > 0) {
+      if (!Array.isArray(defender.debuffs)) defender.debuffs = [];
+      const maxStacks = Math.max(1, Math.round(markMaxPct / Math.max(0.0001, markStackPct)));
+      if (existingMark) {
+        existingMark.stacks = Math.min(maxStacks, (existingMark.stacks || 0) + addStacks);
+        existingMark.val = Math.min(markMaxPct, existingMark.stacks * markStackPct);
+        existingMark.remaining = 9999;
+        existingMark.nonRemovable = true;
+      } else {
+        defender.debuffs.push({
+          type: 'lyraMark',
+          sourceUid: attacker.uid,
+          stacks: Math.min(maxStacks, addStacks),
+          val: Math.min(markMaxPct, Math.min(maxStacks, addStacks) * markStackPct),
+          remaining: 9999,
+          nonRemovable: true,
+        });
+      }
+    }
+  }
+  const curseEntry = Array.isArray(defender.debuffs)
+    ? defender.debuffs.find((d) => d && d.type === 'curseBloom')
+    : null;
+  const curseStacks = curseEntry
+    ? Math.max(1, Math.min(10, Math.round(Number(curseEntry.stacks) || 1)))
+    : 0;
+  const curseDmgTakenBonus = curseStacks * Number(curseEntry?.stackPct ?? 0.03);
+
+  const weaknessEntry = Array.isArray(attacker.debuffs)
+    ? attacker.debuffs.find((d) => d && d.type === 'weakness' && (d.remaining ?? 0) > 0)
+    : null;
+  const weaknessMult = weaknessEntry ? Math.max(0.1, 1 - Number(weaknessEntry.val ?? 0.25)) : 1;
+
+  const critChance = Math.min(0.95, atkEff.critRate + (options.bonusCrit || 0));
+  const isCrit = Boolean(options.guaranteedCrit) || Math.random() < critChance;
+  const critMultiplier = isCrit ? (options.critMultOverride ?? attacker.critMult) : 1;
+  const damageDealtMultiplier =
+    (1 + (options.damageDealtBonus || 0) + activeMarkBonus) *
+    weaknessMult *
+    getAntiStallDamageDealtMultiplier();
+  const damageTakenMultiplier = getAntiStallDamageTakenMultiplier() * (1 + curseDmgTakenBonus);  // Master Formula: floor((Base Damage * Crit Multiplier * Damage Dealt Multiplier) / (1 + max(0, Effective Defense) / 100) * Damage Taken Multiplier) - Damage Barriers
   const mitigatedDmg = Math.max(
     1,
-    Math.floor((baseDamage * critMultiplier * damageDealtMultiplier) / (1 + effectiveDef / 100))
+    Math.floor(
+      ((baseDamage * critMultiplier * damageDealtMultiplier) / (1 + effectiveDef / 100)) * damageTakenMultiplier
+    )
   );
 
-  let absorbed = 0;
-  if (damageType === 'magical' && defender.magicShield > 0) {
-    const magicAbsorbed = Math.min(defender.magicShield, mitigatedDmg);
-    defender.magicShield -= magicAbsorbed;
-    absorbed += magicAbsorbed;
-  }
-  if (damageType === 'physical' && defender.physicalShield > 0) {
-    const physAbsorbed = Math.min(defender.physicalShield, mitigatedDmg);
-    defender.physicalShield -= physAbsorbed;
-    absorbed += physAbsorbed;
-  }
-  const remainingAfterTyped = Math.max(0, mitigatedDmg - absorbed);
-  if (defender.shield > 0 && remainingAfterTyped > 0) {
-    const generalAbsorbed = Math.min(defender.shield, remainingAfterTyped);
-    defender.shield -= generalAbsorbed;
-    absorbed += generalAbsorbed;
-  }
-
+  const absorbed = absorbShieldDamage(defender, damageType, mitigatedDmg);
   const finalDmg = Math.max(0, mitigatedDmg - absorbed);
-  const dmg = finalDmg;
+  if (absorbed > 0 && damageType === 'magical' && defender.alive) {
+    const convertRatio = defender.ub?.magicAbsorbToHpRecRatio ?? 0.50;
+    const convertDur = defender.ub?.magicAbsorbConvertDur ?? 15;
+    if (convertRatio > 0) {
+      const recBonus = Math.round(absorbed * convertRatio);
+      if (recBonus > 0) {
+        defender.buffs.push({ type: 'hpRecoveryUp', val: recBonus, remaining: convertDur });
+        spawnPopup(defender, `+${recBonus} HP REC`, 'text-emerald-300 font-bold text-xs', -24);
+      }
+    }
+  }  const dmg = finalDmg;
 
   defender.hp = Math.max(0, defender.hp - finalDmg);
   attacker.statsTracked.damageDealt += finalDmg;
   defender.statsTracked.damageTaken += mitigatedDmg;
 
-  if (finalDmg > 0 && attacker.hpReduceRate > 0 && attacker.alive) {
-    const absorbHeal = Math.floor(finalDmg * (attacker.hpReduceRate / 1000));
-    if (absorbHeal > 0) {
-      attacker.hp = Math.min(attacker.maxHp, attacker.hp + absorbHeal);
-    }
-  }
-
-  if (finalDmg > 0 && attacker.hpReduceRate > 0 && attacker.alive) {
-    const absorbHeal = Math.floor(finalDmg * (attacker.hpReduceRate / 1000));
-    if (absorbHeal > 0) {
-      attacker.hp = Math.min(attacker.maxHp, attacker.hp + absorbHeal);
+  if (finalDmg > 0 && attacker.alive) {
+    const hpReduceRate = attacker.hp_reduce_rate ?? attacker.hpReduceRate ?? 0;
+    const modeLifestealMod = getModeLifestealModifier();
+    if (hpReduceRate > 0 && modeLifestealMod > 0) {
+      const targetLevel = defender.level ?? defender.unitLevel ?? 1;
+      const baseLifestealRatio = hpReduceRate / (hpReduceRate + targetLevel + 100);
+      const lifestealHeal =
+        finalDmg * baseLifestealRatio * getHpRecoveryMultiplier(attacker) * modeLifestealMod;
+      if (lifestealHeal > 0) {
+        const beforeHp = attacker.hp;
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + lifestealHeal);
+        const actualDrain = attacker.hp - beforeHp;
+        if (actualDrain > 0) {
+          attacker.statsTracked.healingDone += actualDrain;
+        }
+      }
     }
   }
 
@@ -1080,9 +1491,8 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   }
 
   if (options.ccType) {
-    applyCcDebuff(defender, options.ccType, options.ccDuration || 1.2, attacker.name);
+    applyCcDebuff(defender, options.ccType, options.ccDuration ?? 1.2, attacker.name);
   }
-
   if (isCrit) {
     spawnPopup(defender, 'CRITICAL', 'pcrd-num-crit-label text-sm sm:text-base', -36);
     spawnPopup(defender, `${dmg}`, 'pcrd-num-crit-val font-mono-num text-3xl sm:text-4xl', -8);
@@ -1092,16 +1502,11 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
     spawnPopup(defender, `${dmg}`, 'pcrd-num-phys font-mono-num text-2xl sm:text-3xl', -10);
   }
 
-  if (options.baseHitTp) {
-    gainTp(attacker, options.baseHitTp, false);
-  }
-
-  const takenTp = Math.min(
-    TP_GAIN.damageTakenCap,
-    Math.round(dmg * TP_GAIN.damageTakenScale)
-  );
-  if (takenTp > 0 && defender.hp > 0) {
-    gainTp(defender, takenTp, false);
+  if (finalDmg > 0 && defender.hp > 0) {
+    const effMaxHp = Math.max(1, defender.effectiveMaxHp || defender.maxHp);
+    const rankLevelMult = Math.max(0.7, defender.rankLevelMultiplier ?? 1.0);
+    const rawDamageTp = BASE_DAMAGE_TP_FACTOR * (finalDmg / effMaxHp);
+    gainTp(defender, rawDamageTp, false, rankLevelMult);
   }
 
   if (defender.hp <= 0 && defender.alive) {
@@ -1113,67 +1518,160 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
     defender.actionGauge = 0;
     spawnPopup(defender, 'KO!', 'text-red-500 font-extrabold text-sm', -18);
     addLog('ko', `💀 ${defender.name} (${defender.side.toUpperCase()}) was defeated!`);
-    gainTp(attacker, TP_GAIN.killBonus);
+    gainTp(attacker, BASE_KILL_TP, false);
+    triggerMonicaDeathAutoSkill1(defender);
   }
-
   return dmg;
 }
 
 function healUnit(healer, target, rawHealAmount, label = 'Heal') {
   if (!target || !target.alive) return 0;
-  const eff = getEffectiveStats(healer);
-  const amount = Math.max(15, Math.round(rawHealAmount * eff.healMult));
-  const before = target.hp;
+  const casterHealMult = getHpRecoveryMultiplier(healer);
+  const sustainMult = getAntiStallSustainMultiplier();
+  const amount = rawHealAmount * casterHealMult * sustainMult;  const before = target.hp;
   target.hp = Math.min(target.maxHp, target.hp + amount);
   const actualHeal = target.hp - before;
+  const roundedHeal = Math.round(actualHeal);
   healer.statsTracked.healingDone += actualHeal;
-  spawnPopup(target, `+${actualHeal}`, 'pcrd-num-heal font-mono-num text-2xl sm:text-3xl', -18);
+  if (roundedHeal > 0) {
+    spawnPopup(target, `+${roundedHeal}`, 'pcrd-num-heal font-mono-num text-2xl sm:text-3xl', -18);
+  }
   if (label) {
-    addLog('heal', `💚 ${healer.name} healed ${target.name} for ${actualHeal} HP (${label}).`);
+    addLog('heal', `💚 ${healer.name} healed ${target.name} for ${roundedHeal} HP (${label}).`);
   }
   return actualHeal;
 }
-
-function grantShield(caster, target, amount) {
-  if (!target || !target.alive) return;
-  const eff = getEffectiveStats(caster);
-  const finalShield = Math.max(20, Math.round(amount * eff.healMult));
-  target.shield += finalShield;
-  caster.statsTracked.shieldGranted += finalShield;
-  spawnPopup(target, `+${finalShield}`, 'pcrd-num-shield font-mono-num text-xl sm:text-2xl', -26);
+function syncUnitShieldTotals(unit) {
+  if (!unit) return;
+  const entries = unit.shieldEntries || [];
+  let universal = 0;
+  let magic = 0;
+  let physical = 0;
+  for (const s of entries) {
+    if (s.amount <= 0 || s.remaining <= 0) continue;
+    if (s.type === 'magic') magic += s.amount;
+    else if (s.type === 'physical') physical += s.amount;
+    else universal += s.amount;
+  }
+  unit.shield = Math.round(universal);
+  unit.magicShield = Math.round(magic);
+  unit.physicalShield = Math.round(physical);
 }
 
-function grantMagicShield(caster, target, amount) {
-  if (!target || !target.alive) return;
-  const eff = getEffectiveStats(caster);
-  const finalShield = Math.max(25, Math.round(amount * eff.healMult));
-  target.magicShield += finalShield;
-  caster.statsTracked.shieldGranted += finalShield;
-  spawnPopup(target, `+${finalShield} M.WARD`, 'pcrd-num-shield font-mono-num text-lg sm:text-xl', -28);
+function absorbShieldDamage(defender, damageType, incomingDmg) {
+  if (!defender || incomingDmg <= 0) return 0;
+  const entries = defender.shieldEntries || [];
+  if (!entries.length) return 0;
+
+  let remainingDmg = incomingDmg;
+  const typedKey = damageType === 'magical' ? 'magic' : damageType === 'physical' ? 'physical' : null;
+
+  // Drain matching typed shields first (soonest-expiring first), then universal shields
+  const drainByType = (shieldType) => {
+    const matching = entries
+      .filter((s) => s.type === shieldType && s.amount > 0 && s.remaining > 0)
+      .sort((a, b) => a.remaining - b.remaining);
+    for (const entry of matching) {
+      if (remainingDmg <= 0) break;
+      const used = Math.min(entry.amount, remainingDmg);
+      entry.amount -= used;
+      remainingDmg -= used;
+    }
+  };
+
+  if (typedKey) drainByType(typedKey);
+  if (remainingDmg > 0) drainByType('universal');
+
+  defender.shieldEntries = entries.filter((s) => s.amount > 0 && s.remaining > 0);
+  syncUnitShieldTotals(defender);
+  return incomingDmg - remainingDmg;
 }
 
-function grantPhysicalShield(caster, target, amount) {
-  if (!target || !target.alive) return;
+function applyTypedShield(caster, target, type, amount, sourceKey = 'default', durationSec = 14) {
+  if (!target || !target.alive) return 0;
   const eff = getEffectiveStats(caster);
-  const finalShield = Math.max(25, Math.round(amount * eff.healMult));
-  target.physicalShield += finalShield;
+  const sustainMult = getAntiStallSustainMultiplier();
+  const minVal = type === 'universal' ? 20 : 25;
+  const finalShield = Math.max(minVal, Math.round(amount * eff.shieldMult * sustainMult));
+  const fullKey = `${caster.uid}_${sourceKey}`;
+
+  if (!Array.isArray(target.shieldEntries)) target.shieldEntries = [];
+  const existing = target.shieldEntries.find((s) => s.key === fullKey && s.type === type);
+  if (existing) {
+    // Same skill: replenish shield value and refresh duration instead of stacking
+    existing.amount = finalShield;
+    existing.remaining = durationSec;
+  } else {
+    // Different skill/source: stacks alongside other active shields
+    target.shieldEntries.push({
+      key: fullKey,
+      type,
+      amount: finalShield,
+      remaining: durationSec,
+    });
+  }
+
+  syncUnitShieldTotals(target);
   caster.statsTracked.shieldGranted += finalShield;
-  spawnPopup(target, `+${finalShield} P.WARD`, 'pcrd-num-shield font-mono-num text-lg sm:text-xl', -28);
+  return finalShield;
+}
+
+function grantShield(caster, target, amount, sourceKey = 'skill_shield', durationSec = 14) {
+  const finalShield = applyTypedShield(caster, target, 'universal', amount, sourceKey, durationSec);
+  if (finalShield > 0) {
+    spawnPopup(target, `+${finalShield}`, 'pcrd-num-shield font-mono-num text-xl sm:text-2xl', -26);
+  }
+}
+
+function grantMagicShield(caster, target, amount, sourceKey = 'skill_mshield', durationSec = 14) {
+  const finalShield = applyTypedShield(caster, target, 'magic', amount, sourceKey, durationSec);
+  if (finalShield > 0) {
+    spawnPopup(target, `+${finalShield} M.WARD`, 'pcrd-num-shield font-mono-num text-lg sm:text-xl', -28);
+  }
+}
+
+function grantPhysicalShield(caster, target, amount, sourceKey = 'skill_pshield', durationSec = 14) {
+  const finalShield = applyTypedShield(caster, target, 'physical', amount, sourceKey, durationSec);
+  if (finalShield > 0) {
+    spawnPopup(target, `+${finalShield} P.WARD`, 'pcrd-num-shield font-mono-num text-lg sm:text-xl', -28);
+  }
+}
+
+function isUbSequenceLocked() {
+  if (state.ubPauseRemaining > 0) return true;
+  if (battle.cutscene && ((battle.cutscene.remaining || 0) > 0 || (battle.cutscene.dimensionRemaining || 0) > 0)) {
+    return true;
+  }
+  if (Array.isArray(battle.pendingHits) && battle.pendingHits.some((w) => w && w.isUb)) {
+    return true;
+  }
+  if (Array.isArray(battle.units) && battle.units.some((u) => u.alive && u.queuedAction?.kind === 'ub')) {
+    return true;
+  }
+  return false;
 }
 
 function triggerUnionBurst(unit) {
-  if (!battle.running || battle.ended || !unit || !unit.alive) return;
-  if (unit.tp < MAX_TP) return;
-  if (unit.actionPhase === 'WINDUP' && unit.queuedAction?.kind === 'ub') return;
+  if (!battle.running || battle.ended || !unit || !unit.alive || unit.isSummon || !unit.ub) return;
+  if (isGsEquipped(unit)) return;
+  if (unit.tp < MAX_TP) return;  if (unit.actionPhase === 'WINDUP' && unit.queuedAction?.kind === 'ub') return;
+  if (isUbSequenceLocked()) return;
 
-  if (isUnitIncapacitated(unit) || isUnitSilenced(unit)) {
-    spawnPopup(unit, isUnitSilenced(unit) ? 'SILENCED!' : 'CC LOCKED!', 'text-rose-300 font-bold text-xs');
+  if (isUnitIncapacitated(unit) || isUnitSilenced(unit) || isUnitCharmed(unit)) {
+    spawnPopup(
+      unit,
+      isUnitCharmed(unit) ? 'CHARMED!' : isUnitSilenced(unit) ? 'SILENCED!' : 'CC LOCKED!',
+      'text-rose-300 font-bold text-xs'
+    );
     return;
   }
 
-  const tpRetained = Math.round(MAX_TP * Math.min(0.5, (unit.tpReduceRate || 0) / 100));
-  unit.tp = tpRetained;
-  const ubWindup = Math.max(PACE_CONFIG.minWindupSec, (unit.ub.windupSec ?? 0.48) * PACE_CONFIG.phaseDurationMultiplier);
+  const consumesTp = unit.ub?.consumeTp !== false;
+  if (consumesTp) {
+    const tpReduceRate = Math.max(0, Math.min(100, unit.tp_reduce_rate ?? unit.tpReduceRate ?? 0));
+    const tpRetained = MAX_TP * (tpReduceRate / 100);
+    unit.tp = tpRetained;
+  }  const ubWindup = Math.max(PACE_CONFIG.minWindupSec, (unit.ub.windupSec ?? 0.48) * PACE_CONFIG.phaseDurationMultiplier);
   const ubFollow = Math.max(PACE_CONFIG.minFollowThroughSec, (unit.ub.followThroughSec ?? 0.48) * PACE_CONFIG.phaseDurationMultiplier);
 
   const previewTargets =
@@ -1222,11 +1720,33 @@ function triggerUnionBurst(unit) {
   renderAllUI();
   }
 
+function forceTriggerUnitUb(unit) {
+  if (!battle.running || battle.ended || !unit || !unit.alive || !unit.ub) return false;
+  state.ubPauseRemaining = 0;
+  battle.cutscene = null;
+  if (Array.isArray(battle.pendingHits)) {
+    battle.pendingHits = battle.pendingHits.filter((w) => !w.isUb);
+  }
+  unit.actionPhase = 'IDLE';
+  unit.queuedAction = null;
+  unit.tp = MAX_TP;
+  triggerUnionBurst(unit);
+  return true;
+}
+
   function stepPredeterminedLoop(unit) {
   if (!unit.alive || !battle.running) return;
 
   let stepKey = null;
-  if (unit.inOpening) {
+  if (isGsEquipped(unit)) {
+    const activeGsLoop = Array.isArray(unit.gsLoop) && unit.gsLoop.length > 0
+      ? unit.gsLoop
+      : Array.isArray(unit.ub?.gsLoop) && unit.ub.gsLoop.length > 0
+      ? unit.ub.gsLoop
+      : ['skill1', 'skill2'];
+    stepKey = activeGsLoop[unit.gsLoopIndex % activeGsLoop.length];
+    unit.gsLoopIndex = ((unit.gsLoopIndex || 0) + 1) % activeGsLoop.length;
+  } else if (unit.inOpening) {
   stepKey = unit.openingLoop[unit.loopIndex];
   unit.loopIndex++;
   if (unit.loopIndex >= unit.openingLoop.length) {
@@ -1245,8 +1765,7 @@ function triggerUnionBurst(unit) {
   resolvedKey = 'auto';
   }
 
-  const skillDef = unit.autoSkills[resolvedKey] || unit.autoSkills.auto;
-  const baseWindup = skillDef.windupSec ?? (resolvedKey === 'auto' ? 0.24 : 0.38);
+  const skillDef = getActiveSkillDefForStep(unit, resolvedKey);  const baseWindup = skillDef.windupSec ?? (resolvedKey === 'auto' ? 0.24 : 0.38);
   const baseFollow = skillDef.followThroughSec ?? (resolvedKey === 'auto' ? 0.24 : 0.42);
   const windupSec = Math.max(PACE_CONFIG.minWindupSec, baseWindup * PACE_CONFIG.phaseDurationMultiplier);
   const followThroughSec = Math.max(PACE_CONFIG.minFollowThroughSec, baseFollow * PACE_CONFIG.phaseDurationMultiplier);
@@ -1352,46 +1871,79 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
   setUnitAnim(unit, 'strike', isUb ? 0.45 : 0.32);
 
   if (isUb) {
+    const ubHits = Math.max(1, Math.round(unit.ub?.hits || 1));
+    const ubHitInterval = unit.ub?.hitIntervalSec ?? 0.16;
+    const totalStrikeSpan = (ubHits - 1) * ubHitInterval + 0.55;
     battle.activeUbPopupScale = true;
+    if (battle.cutscene && battle.cutscene.casterUid === unit.uid) {
+      battle.cutscene.strikeStarted = true;
+      battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, totalStrikeSpan);
+    }
+    state.ubPauseRemaining = Math.max(state.ubPauseRemaining || 0, totalStrikeSpan);
     triggerUbImpactFrame(unit);
   }
 
+  const activeStepKey = unit.lastExecutedStepKey || null;
   const skillKey = isUb
     ? 'ub'
+    : activeStepKey && getActiveSkillDefForStep(unit, activeStepKey)?.action === actionCode
+    ? activeStepKey
     : Object.keys(unit.autoSkills).find((k) => unit.autoSkills[k].action === actionCode) || 'auto';
-  const sk = isUb ? unit.ub : unit.autoSkills[skillKey];
-
+  const sk = isUb ? unit.ub : (activeStepKey ? getActiveSkillDefForStep(unit, activeStepKey) : unit.autoSkills[skillKey]);
   if (typeof playUnitSkillSfx === 'function') {
     playUnitSkillSfx(unit, skillKey, sk, isUb);
+  }
+
+  // Standard PCRD Action TP: 90 * tp_gain_multiplier on every normal attack or active skill cast
+  if (!isUb) {
+    grantActionTp(unit);
   }
 
   switch (actionCode) {
     case 'phys_nearest': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
-        const isRangedAuto = getUnitRangeCenter(unit) >= 400;
-        spawnFx(isRangedAuto ? 'orb' : 'slash', unit, t, isRangedAuto ? '#38bdf8' : '#fca5a5');
-        const d = dealDamage(unit, t, sk.mult || 1.0, 'physical', {
-          baseHitTp: sk.baseHitTp || 92,
+        const gsStance = isGsEquipped(unit);
+        const isRangedAuto = !gsStance && getUnitRangeCenter(unit) >= 400;
+        const autoMarkStacks = sk.markStacks ?? 0;
+        const fxColor = gsStance ? '#f97316' : isRangedAuto ? '#38bdf8' : '#fca5a5';
+        const fxKind = isRangedAuto ? 'orb' : 'slash';
+        const fxKeyOverride = gsStance && typeof resolveActionFxKey === 'function'
+          ? resolveActionFxKey(unit, 'slash', true)
+          : null;
+        spawnFx(fxKind, unit, t, fxColor, fxKeyOverride);
+        const d = dealDamage(unit, t, sk.mult ?? 1.0, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 92,
           label: skillLabel,
+          isAutoAttack: !gsStance,
+          isSkillOrUb: gsStance,
+          markStacks: autoMarkStacks,
         });
         addLog('action', `${unit.name} used ${skillLabel} on ${t.name} for ${d} DMG.`);
       }
       break;
-    }
-    case 'phys_lowest_hp': {
-      const [t] = selectTargets(unit, 'lowest_hp', 1);
+    }    case 'phys_lowest_hp': {      const [t] = selectTargets(unit, 'lowest_hp', 1);
       if (t) {
-        spawnFx('slash', unit, t, '#fb923c');
-        const d = dealDamage(unit, t, sk.mult || 1.6, 'physical', {
-          baseHitTp: sk.baseHitTp || 118,
-          label: skillLabel,
+        const hits = Math.max(1, Math.round(sk.hits ?? 1));
+        const hitInterval = sk.hitIntervalSec ?? 0.14;
+        const perHitMult = (sk.mult ?? 1.6) / hits;
+        const markStacks = sk.markStacks ?? 0;
+        let hitIdx = 0;
+        scheduleMultiHitWave(unit, hits, hitInterval, false, () => {
+          const isFirst = hitIdx++ === 0;
+          if (!t.alive) return;
+          spawnFx('slash', unit, t, '#fb923c');
+          const d = dealDamage(unit, t, perHitMult, 'physical', {
+            baseHitTp: isFirst ? (sk.baseHitTp ?? 118) : 0,
+            label: skillLabel,
+            isSkillOrUb: true,
+            markStacks: isFirst && markStacks > 0 ? markStacks : 0,
+          });
+          addLog('skill', `${unit.name} cast ${skillLabel} on ${t.name} for ${d} DMG.`);
         });
-        addLog('skill', `${unit.name} cast ${skillLabel} on ${t.name} for ${d} DMG.`);
       }
       break;
-    }
-    case 'phys_def_shred': {
+    }    case 'phys_def_shred': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
         spawnFx('slash', unit, t, '#f59e0b');
@@ -1404,9 +1956,62 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           label: skillLabel,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'defDown', val: sk.shredPct || 0.2, remaining: 5 });
+          t.debuffs.push({ type: 'defDown', val: sk.shredPct ?? 0.2, remaining: sk.durationSec ?? 5 });
+        }        addLog('skill', `${unit.name} used ${skillLabel} on ${t.name} (${d} DMG, Knockback & DEF shred).`);
+      }
+      break;
+    }
+    case 'phys_pdef_shred': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        const dur = sk.durationSec || 12;
+        const shredPct = sk.shredPct || 0.25;
+        spawnFx('slash', unit, t, '#f59e0b');
+        const d = dealDamage(unit, t, sk.mult || 1.55, 'physical', {
+          baseHitTp: sk.baseHitTp || 112,
+          label: skillLabel,
+        });
+        if (t.alive) {
+          t.debuffs.push({ type: 'defDown', val: shredPct, remaining: dur });
+          spawnPopup(t, `-${Math.round(shredPct * 100)}% PDEF`, 'text-amber-300 font-bold text-xs', -22);
         }
-        addLog('skill', `${unit.name} used ${skillLabel} on ${t.name} (${d} DMG, Knockback & DEF shred).`);
+        addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} (${d} DMG, -${Math.round(shredPct * 100)}% PDEF for ${dur}s).`);
+      }
+      break;
+    }
+    case 'buff_self_patk_tpgain': {
+      const patkPct = sk.patkPct || 0.32;
+      const tpGainPct = sk.tpGainPct || 0.35;
+      const dur = sk.durationSec || 15;
+      spawnFx('aoe', unit, unit, '#f59e0b');
+      unit.buffs.push({ type: 'patkUp', val: patkPct, remaining: dur });
+      unit.buffs.push({ type: 'tpGainUp', val: tpGainPct, remaining: dur });
+      spawnPopup(unit, `+PATK & +TP GAIN!`, 'text-amber-300 font-extrabold text-xs', -20);
+      addLog('skill', `${unit.name} activated ${skillLabel} (+${Math.round(patkPct * 100)}% PATK & +${Math.round(tpGainPct * 100)}% TP Gain for ${dur}s)!`);
+      break;
+    }
+    case 'buff_self_patk_crit_haste': {
+      const patkPct = sk.patkPct || 0.28;
+      const critPct = sk.critPct || 0.30;
+      const hastePct = sk.hastePct || 0.20;
+      const dur = sk.durationSec || 15;
+      spawnFx('aoe', unit, unit, '#f43f5e');
+      unit.buffs.push({ type: 'patkUp', val: patkPct, remaining: dur });
+      unit.buffs.push({ type: 'critUp', val: critPct, remaining: dur });
+      unit.buffs.push({ type: 'haste', val: hastePct, remaining: dur });
+      spawnPopup(unit, '+PATK +CRIT +SPD!', 'text-rose-300 font-extrabold text-xs', -20);
+      addLog('skill', `${unit.name} activated ${skillLabel} (+${Math.round(patkPct * 100)}% PATK, +${Math.round(critPct * 100)}% Crit Rate & +${Math.round(hastePct * 100)}% SPD for ${dur}s)!`);
+      break;
+    }
+    case 'phys_front_nuke': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        spawnFx('beam', unit, t, '#fb7185');
+        const d = dealDamage(unit, t, sk.mult || 1.75, 'physical', {
+          baseHitTp: sk.baseHitTp || 115,
+          label: skillLabel,
+        });
+        addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} for ${d} DMG!`);
       }
       break;
     }
@@ -1425,36 +2030,78 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       break;
     }
     case 'phys_front_aoe_stun': {
-      const targets = selectTargets(unit, 'frontline_range', 99, sk.range || 280);
+      const rangeVal = sk.range ?? 280;
+      const stunVal = sk.stunSec ?? 1.5;
+      const targets = selectTargets(unit, 'frontline_range', 99, rangeVal);
       for (const t of targets) {
         spawnFx('slash', unit, t, '#f472b6');
-        dealDamage(unit, t, sk.mult || 1.35, 'physical', {
+        dealDamage(unit, t, sk.mult ?? 1.35, 'physical', {
           ccType: 'stun',
-          ccDuration: sk.stunSec || 1.5,
-          baseHitTp: sk.baseHitTp || 112,
+          ccDuration: stunVal,
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
       }
-      addLog('skill', `${unit.name} unleashed ${skillLabel} across ${targets.length} frontline enemy(s) (280 range, Stun ${sk.stunSec || 1.5}s)!`);
+      addLog('skill', `${unit.name} unleashed ${skillLabel} across ${targets.length} frontline enemy(s) (${rangeVal} range, Stun ${stunVal}s)!`);
       break;
     }
-    case 'heal_allies_range': {
-      const allies = selectAllies(unit, 'allies_in_range', 99, sk.range || 200);
+    case 'phys_front_aoe_stun_kb': {
+      const maxRange = sk.range ?? 200;
+      const kbPos = sk.knockbackPos ?? 100;
+      const kbPx = sk.knockbackPx ?? 36;
+      const stunSec = sk.stunSec ?? 4.0;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      for (const t of targets) {
+        spawnFx('slash', unit, t, '#f97316');
+        dealDamage(unit, t, sk.mult ?? 1.35, 'physical', {
+          knockbackPos: kbPos,
+          knockbackPx: kbPx,
+          knockbackDuration: sk.knockbackDuration ?? 0.45,
+          silentDisplacementPopup: true,
+          ccType: 'stun',
+          ccDuration: stunSec,
+          baseHitTp: sk.baseHitTp ?? 112,
+          label: skillLabel,
+        });
+      }
+      addLog('skill', `${unit.name} slammed ${skillLabel} across ${targets.length} enemy(s) (${maxRange} range, Knockback ${kbPos}, Stun ${stunSec}s)!`);
+      break;
+    }
+    case 'phys_front_aoe': {
+      const maxRange = sk.range ?? 500;
+      const gsStance = isGsEquipped(unit);
+      const fxColor = gsStance ? '#f97316' : '#fb923c';
+      const fxKeyOverride = gsStance && typeof resolveActionFxKey === 'function'
+        ? resolveActionFxKey(unit, 'slash', true)
+        : null;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      for (const t of targets) {
+        spawnFx('slash', unit, t, fxColor, fxKeyOverride);
+        dealDamage(unit, t, sk.mult ?? 1.50, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 115,
+          label: skillLabel,
+          isSkillOrUb: gsStance,
+        });
+      }
+      addLog('skill', `${unit.name} sent ${skillLabel} across ${targets.length} enemy(s) (${maxRange} range)!`);
+      break;
+    }    case 'heal_allies_range': {      const rangeVal = sk.range ?? 200;
+      const allies = selectAllies(unit, 'allies_in_range', 99, rangeVal);
       for (const a of allies) {
         spawnFx('orb', unit, a, '#34d399');
-        healUnit(unit, a, unit.matk * (sk.healMult || 1.25), skillLabel);
+        healUnit(unit, a, unit.matk * (sk.healMult ?? 1.25), skillLabel);
       }
-      addLog('skill', `${unit.name} restored HP to ${allies.length} ally(s) within ${sk.range || 200} range with ${skillLabel}!`);
+      addLog('skill', `${unit.name} restored HP to ${allies.length} ally(s) within ${rangeVal} range with ${skillLabel}!`);
       break;
     }
     case 'phys_aoe_750_kill_tp': {
-      const targets = selectTargets(unit, 'frontline_range', 99, sk.range || 750);
+      const targets = selectTargets(unit, 'frontline_range', 99, sk.range ?? 750);
       let killCount = 0;
       for (const t of targets) {
         const wasAlive = t.alive;
         spawnFx('slash', unit, t, '#f97316');
-        const d = dealDamage(unit, t, sk.mult || 1.45, 'physical', {
-          baseHitTp: sk.baseHitTp || 105,
+        const d = dealDamage(unit, t, sk.mult ?? 1.45, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 105,
           label: skillLabel,
         });
         if (wasAlive && !t.alive) {
@@ -1463,24 +2110,24 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
         addLog('skill', `${unit.name} swept ${t.name} with ${skillLabel} for ${d} DMG.`);
       }
       if (killCount > 0) {
-        const recovered = gainTp(unit, (sk.killTp || 320) * killCount, true);
+        const recovered = gainTp(unit, (sk.killTp ?? 320) * killCount, true);
         addLog('skill', `★ ${unit.name} recovered +${recovered} TP from defeating ${killCount} enemy(s) with ${skillLabel}!`);
       }
       break;
     }
     case 'llima_opening_rush': {
       const [t] = selectTargets(unit, 'frontmost', 1);
-      unit.buffs.push({ type: 'pdefUp', val: sk.pdefPct || 0.40, remaining: 7 });
+      unit.buffs.push({ type: 'pdefUp', val: sk.pdefPct ?? 0.40, remaining: sk.durationSec ?? 7 });
       spawnPopup(unit, '+PDEF', 'text-sky-300 font-bold text-xs', -22);
       if (t) {
-        moveUnitToTarget(unit, t, { offset: 70, fxColor: '#f472b6', popup: 'CHARGE!', popupClass: 'text-pink-300 font-extrabold text-xs' });
+        moveUnitToTarget(unit, t, { offset: 65, fxColor: '#f472b6', popup: 'CHARGE!', popupClass: 'text-pink-300 font-extrabold text-xs' });
         spawnFx('slash', unit, t, '#f472b6');
-        const d = dealDamage(unit, t, sk.mult || 1.60, 'physical', {
-          knockbackPos: 65,
-          knockbackPx: 28,
-          knockbackDuration: 0.35,
+        const d = dealDamage(unit, t, sk.mult ?? 1.60, 'physical', {
+          knockbackPos: sk.knockbackPos ?? 65,
+          knockbackPx: sk.knockbackPx ?? 28,
+          knockbackDuration: sk.knockbackDuration ?? 0.35,
           silentDisplacementPopup: true,
-          baseHitTp: sk.baseHitTp || 125,
+          baseHitTp: sk.baseHitTp ?? 125,
           label: skillLabel,
         });
         addLog('skill', `${unit.name} slammed into ${t.name} with ${skillLabel} (${d} DMG, Knockback & +PDEF)!`);
@@ -1491,15 +2138,16 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
     }
     case 'phys_front_stun': {
       const [t] = selectTargets(unit, 'frontmost', 1);
+      const stunVal = sk.stunSec ?? 1.0;
       if (t) {
         spawnFx('slash', unit, t, '#f472b6');
-        const d = dealDamage(unit, t, sk.mult || 1.45, 'physical', {
+        const d = dealDamage(unit, t, sk.mult ?? 1.45, 'physical', {
           ccType: 'stun',
-          ccDuration: sk.stunSec || 1.0,
-          baseHitTp: sk.baseHitTp || 112,
+          ccDuration: stunVal,
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
-        addLog('skill', `${unit.name} bashed ${t.name} with ${skillLabel} (${d} DMG, Stun ${sk.stunSec || 1.0}s)!`);
+        addLog('skill', `${unit.name} bashed ${t.name} with ${skillLabel} (${d} DMG, Stun ${stunVal}s)!`);
       }
       break;
     }
@@ -1507,35 +2155,38 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const [t] = selectTargets(unit, 'frontmost', 1);
       if (t) {
         spawnFx('slash', unit, t, '#ef4444');
-        const kbDist = sk.knockbackPos || 180;
-        const d = dealDamage(unit, t, sk.mult || 1.55, 'physical', {
-          baseHitTp: sk.baseHitTp || 115,
+        const kbDist = sk.knockbackPos ?? 180;
+        const d = dealDamage(unit, t, sk.mult ?? 1.55, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 115,
           label: skillLabel,
         });
         const moved = t.alive
           ? displaceUnit(unit, t, kbDist, {
-              knockbackPx: sk.knockbackPx || 45,
-              ccDuration: 0.55,
+              knockbackPx: sk.knockbackPx ?? 45,
+              ccDuration: sk.knockbackDuration ?? 0.55,
               sourceName: unit.name,
             })
           : 0;
         addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} (${d} DMG, Knockback ${moved || kbDist})!`);
       }
       break;
-    }
-    case 'phys_highest_matk_debuff': {
+    }    case 'phys_highest_matk_debuff': {
       const [t] = selectTargets(unit, 'highest_matk', 1);
       if (t) {
         if (unit.positionZone !== 'backline') {
           moveUnitToTarget(unit, t, { offset: 72, fxColor: '#c084fc', popup: 'POUNCE!', popupClass: 'text-purple-300 font-extrabold text-xs' });
         }
         spawnFx('slash', unit, t, '#c084fc');
-        const d = dealDamage(unit, t, sk.mult || 1.55, 'physical', {
-          baseHitTp: sk.baseHitTp || 112,
+        const d = dealDamage(unit, t, sk.mult ?? 1.55, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'matkDown', val: sk.matkShredPct || 0.25, remaining: 6 });
+          t.debuffs.push({
+            type: 'matkDown',
+            val: sk.matkShredPct ?? 0.25,
+            remaining: sk.durationSec ?? 6,
+          });
           spawnPopup(t, '-MATK', 'text-purple-300 font-bold text-xs', -22);
         }
         addLog('skill', `${unit.name} pounced on ${t.name} with ${skillLabel} (${d} DMG, -MATK)!`);
@@ -1546,7 +2197,7 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const [t] = selectTargets(unit, 'highest_matk', 1);
       if (t) {
         spawnFx('orb', unit, t, '#a855f7');
-        const maxSteal = sk.tpSteal || 260;
+        const maxSteal = sk.tpSteal ?? 260;
         const stolen = Math.min(t.tp, maxSteal);
         t.tp = Math.max(0, t.tp - stolen);
         spawnPopup(t, `-${stolen} TP`, 'text-purple-300 font-extrabold text-xs', -20);
@@ -1560,16 +2211,16 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const [t] = selectTargets(unit, 'second_nearest', 1);
       if (t) {
         spawnFx('slash', unit, t, '#fb7185');
-        const pullAmt = sk.pullPos || 180;
-        const d = dealDamage(unit, t, sk.mult || 1.50, 'physical', {
-          baseHitTp: sk.baseHitTp || 112,
+        const pullAmt = sk.pullPos ?? 180;
+        const d = dealDamage(unit, t, sk.mult ?? 1.50, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
         let moved = 0;
         if (t.alive) {
           moved = displaceUnit(unit, t, -pullAmt, {
-            knockbackPx: 42,
-            ccDuration: 0.45,
+            knockbackPx: sk.knockbackPx ?? 42,
+            ccDuration: sk.pullDuration ?? 0.45,
             sourceName: unit.name,
             silentPopup: true,
           });
@@ -1580,13 +2231,14 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       break;
     }
     case 'phys_aoe_700_slow': {
-      const targets = selectTargets(unit, 'frontline_range', 99, sk.range || 700);
-      const slowPct = sk.slowPct || 0.10;
-      const slowSec = sk.slowSec || 10;
+      const rangeVal = sk.range ?? 700;
+      const targets = selectTargets(unit, 'frontline_range', 99, rangeVal);
+      const slowPct = sk.slowPct ?? 0.10;
+      const slowSec = sk.slowSec ?? 10;
       for (const t of targets) {
         spawnFx('slash', unit, t, '#fb7185');
-        dealDamage(unit, t, sk.mult || 1.30, 'physical', {
-          baseHitTp: sk.baseHitTp || 105,
+        dealDamage(unit, t, sk.mult ?? 1.30, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 105,
           label: skillLabel,
         });
         if (t.alive) {
@@ -1594,7 +2246,7 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           spawnPopup(t, '-SPD', 'text-amber-300 font-bold text-xs', -18);
         }
       }
-      addLog('skill', `${unit.name} spun ${skillLabel} across ${targets.length} enemy(s) (${sk.range || 700} range, -${Math.round(slowPct * 100)}% SPD for ${slowSec}s)!`);
+      addLog('skill', `${unit.name} spun ${skillLabel} across ${targets.length} enemy(s) (${rangeVal} range, -${Math.round(slowPct * 100)}% SPD for ${slowSec}s)!`);
       break;
     }
     case 'flank_shred_strike': {
@@ -1604,32 +2256,41 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           moveUnitToTarget(unit, t, { offset: 72, behind: true, fxColor: '#22d3ee', popup: 'BLINK!' });
         }
         spawnFx('slash', unit, t, '#22d3ee');
-        const d = dealDamage(unit, t, sk.mult || 1.3, 'physical', {
-          baseHitTp: sk.baseHitTp || 112,
+        const d = dealDamage(unit, t, sk.mult ?? 1.3, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'defDown', val: sk.shredPct || 0.22, remaining: 5 });
+          t.debuffs.push({ type: 'defDown', val: sk.shredPct ?? 0.22, remaining: sk.durationSec ?? 5 });
         }
         addLog('skill', `${unit.name} flanked ${t.name} with ${skillLabel} (${d} DMG, -DEF).`);
       }
       break;
-    }
-    case 'buff_self_def_shield': {
+    }    case 'buff_self_def_shield': {
       spawnFx('aoe', unit, unit, '#38bdf8');
-      unit.buffs.push({ type: 'defUp', val: sk.defPct || 0.35, remaining: 6 });
-      const baseShield = unit.matk > 0 ? unit.matk * (sk.shieldMult || 1.3) + 180 : unit.maxHp * 0.14 * (sk.shieldMult || 1.3);
-      grantShield(unit, unit, baseShield);
-      gainTp(unit, sk.tpBoost || 110, true);
+      unit.buffs.push({ type: 'defUp', val: sk.defPct ?? 0.35, remaining: sk.durationSec ?? 6 });
+      const shieldFlatBase = sk.shieldFlatBase ?? 180;
+      const shieldHpPct = sk.shieldHpPct ?? 0.14;
+      const shieldMult = sk.shieldMult ?? 1.3;
+      const baseShield =
+        unit.matk > 0 ? unit.matk * shieldMult + shieldFlatBase : unit.maxHp * shieldHpPct * shieldMult;
+      if (sk.shieldType === 'magic' || unit.damageType === 'magical') {
+        grantMagicShield(unit, unit, baseShield, `${skillKey}_buff_self_def_shield`, sk.shieldDuration ?? 14);
+      } else {
+        grantPhysicalShield(unit, unit, baseShield, `${skillKey}_buff_self_def_shield`, sk.shieldDuration ?? 14);
+      }
+      const gained = gainTp(unit, sk.tpBoost ?? 110, true);
+      if (gained > 0) {
+        spawnPopup(unit, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -26);
+      }
       addLog('skill', `${unit.name} activated ${skillLabel} (+DEF, Shield & TP).`);
       break;
-    }
-    case 'mag_nearest': {
+    }    case 'mag_nearest': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
         spawnFx('orb', unit, t, '#38bdf8');
-        const d = dealDamage(unit, t, sk.mult || 1.0, 'magical', {
-          baseHitTp: sk.baseHitTp || 92,
+        const d = dealDamage(unit, t, sk.mult ?? 1.0, 'magical', {
+          baseHitTp: sk.baseHitTp ?? 92,
           label: skillLabel,
         });
         addLog('action', `${unit.name} cast ${skillLabel} on ${t.name} for ${d} MATK DMG.`);
@@ -1639,18 +2300,40 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
     case 'mag_front_nuke': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
-        spawnFx('beam', unit, t, '#38bdf8');
-        const d = dealDamage(unit, t, sk.mult || 1.80, 'magical', {
-          baseHitTp: sk.baseHitTp || 112,
-          label: skillLabel,
-        });
-        addLog('skill', `${unit.name} pierced ${t.name} with ${skillLabel} for ${d} MATK DMG!`);
+        const totalMult = sk.mult ?? 1.80;
+        const splits = Array.isArray(sk.hitSplits) && sk.hitSplits.length > 0 ? sk.hitSplits : [1];
+        if (splits.length > 1) {
+          const interval = sk.hitIntervalSec ?? 0.16;
+          let hitIdx = 0;
+          scheduleMultiHitWave(unit, splits.length, interval, true, () => {
+            const pct = splits[hitIdx] ?? 1 / splits.length;
+            const isFirst = hitIdx === 0;
+            hitIdx++;
+            if (!t.alive) return;
+            spawnFx('beam', unit, t, '#38bdf8');
+            dealDamage(unit, t, totalMult * pct, 'magical', {
+              baseHitTp: isFirst ? (sk.baseHitTp ?? 112) : 0,
+              label: skillLabel,
+            });
+          });
+          addLog(
+            'skill',
+            `${unit.name} pierced ${t.name} with ${skillLabel} (${splits.length}-hit wave, ${splits.map((s) => `${Math.round(s * 100)}%`).join(' / ')})!`
+          );
+        } else {
+          spawnFx('beam', unit, t, '#38bdf8');
+          const d = dealDamage(unit, t, totalMult * (splits[0] ?? 1), 'magical', {
+            baseHitTp: sk.baseHitTp ?? 112,
+            label: skillLabel,
+          });
+          addLog('skill', `${unit.name} pierced ${t.name} with ${skillLabel} for ${d} MATK DMG!`);
+        }
       }
       break;
     }
     case 'buff_self_matk': {
-      const matkPct = sk.matkPct || 0.38;
-      const dur = sk.durationSec || 9;
+      const matkPct = sk.matkPct ?? 0.38;
+      const dur = sk.durationSec ?? 9;
       spawnFx('aoe', unit, unit, '#38bdf8');
       unit.buffs.push({ type: 'matkUp', val: matkPct, remaining: dur });
       spawnPopup(unit, `+${Math.round(matkPct * 100)}% MATK!`, 'text-sky-300 font-bold text-xs', -20);
@@ -1661,28 +2344,36 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const [ally] = selectAllies(unit, 'lowest_hp_pct', 1);
       if (ally) {
         spawnFx('orb', unit, ally, '#34d399');
-        healUnit(unit, ally, unit.matk * (sk.healMult || 1.35), skillLabel);
-        grantShield(unit, ally, unit.matk * (sk.shieldMult || 1.15));
-        gainTp(ally, sk.tpBoost || 115, true);
+        healUnit(unit, ally, unit.matk * (sk.healMult ?? 1.35), skillLabel);
+        grantMagicShield(unit, ally, unit.matk * (sk.shieldMult ?? 1.15), `${skillKey}_heal_lowest_shield`, sk.shieldDuration ?? 14);
+        const gained = gainTp(ally, sk.tpBoost ?? 115, true);
+        if (gained > 0) {
+          spawnPopup(ally, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+        }
       }
       break;
-    }
-    case 'buff_ally_haste_tp': {
+    }    case 'buff_ally_haste_tp': {
       const [ally] = selectAllies(unit, 'highest_dps', 1);
       if (ally) {
         spawnFx('orb', unit, ally, '#c084fc');
-        ally.buffs.push({ type: 'haste', val: sk.hastePct || 0.22, remaining: 5 });
-        gainTp(ally, sk.tpGrant || 135, true);
+        ally.buffs.push({
+          type: 'haste',
+          val: sk.hastePct ?? 0.22,
+          remaining: sk.durationSec ?? 5,
+        });
+        const gained = gainTp(ally, sk.tpGrant ?? 135, true);
+        if (gained > 0) {
+          spawnPopup(ally, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+        }
         spawnPopup(ally, 'HASTE!', 'text-purple-300 font-bold text-xs', -8);
         addLog('skill', `${unit.name} cast ${skillLabel} on ${ally.name} (+Haste & +TP).`);
       }
       break;
-    }
-    case 'buff_all_allies_atk_haste': {
+    }    case 'buff_all_allies_atk_haste': {
       const allies = selectAllies(unit, 'all_allies');
-      const atkPct = sk.atkPct || 0.22;
-      const hastePct = sk.hastePct || 0.50;
-      const dur = sk.durationSec || 20;
+      const atkPct = sk.atkPct ?? 0.22;
+      const hastePct = sk.hastePct ?? 0.50;
+      const dur = sk.durationSec ?? 20;
       for (const a of allies) {
         spawnFx('orb', unit, a, '#facc15');
         a.buffs.push({ type: 'atkUp', val: atkPct, remaining: dur });
@@ -1691,44 +2382,46 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       }
       addLog('skill', `${unit.name} rallied all allies with ${skillLabel} (+${Math.round(atkPct * 100)}% PATK/MATK & +${Math.round(hastePct * 100)}% SPD for ${dur}s)!`);
       break;
-    }
-    case 'mag_slow_enemy': {
+    }    case 'mag_slow_enemy': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
         spawnFx('orb', unit, t, '#a855f7');
-        const d = dealDamage(unit, t, sk.mult || 1.35, 'magical', {
-          baseHitTp: sk.baseHitTp || 112,
+        const d = dealDamage(unit, t, sk.mult ?? 1.35, 'magical', {
+          baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'slow', val: sk.slowPct || 0.20, remaining: 4.5 });
+          t.debuffs.push({
+            type: 'slow',
+            val: sk.slowPct ?? 0.20,
+            remaining: sk.durationSec ?? sk.slowDuration ?? 4.5,
+          });
         }
         addLog('skill', `${unit.name} cast ${skillLabel} on ${t.name} (${d} DMG, Slowed).`);
       }
       break;
     }
     case 'mag_aoe_burn': {
-      const targets = selectTargets(unit, 'nearest', 2);
+      const targets = selectTargets(unit, 'nearest', sk.maxTargets ?? 2);
       targets.forEach((t) => {
         spawnFx('orb', unit, t, '#fb923c');
-        const d = dealDamage(unit, t, sk.mult || 1.45, 'magical', {
-          baseHitTp: sk.baseHitTp || 114,
+        const d = dealDamage(unit, t, sk.mult ?? 1.45, 'magical', {
+          baseHitTp: sk.baseHitTp ?? 114,
           label: skillLabel,
         });
         if (t.alive) {
-          const burnSec = Math.round(sk.burnDuration || 4);
+          const burnSec = Math.round(sk.burnDuration ?? 4);
           t.debuffs.push({
             type: 'burn',
-            val: 0.04,
+            val: sk.burnVal ?? 0.04,
             remaining: burnSec,
             tickTimer: 1.0,
           });
         }
-        addLog('skill', `${unit.name} hit ${t.name} with ${skillLabel} for ${d} DMG + Burn (${Math.round(sk.burnDuration || 4)}s).`);
+        addLog('skill', `${unit.name} hit ${t.name} with ${skillLabel} for ${d} DMG + Burn (${Math.round(sk.burnDuration ?? 4)}s).`);
       });
       break;
-    }
-    case 'mag_mdef_shred': {
+    }    case 'mag_mdef_shred': {
       const [t] = selectTargets(unit, 'lowest_hp', 1);
       if (t) {
         spawnFx('beam', unit, t, '#f97316');
@@ -1737,10 +2430,43 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
           label: skillLabel,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'mdefDown', val: sk.shredPct || 0.20, remaining: 5 });
+          t.debuffs.push({ type: 'mdefDown', val: sk.shredPct || 0.20, remaining: sk.durationSec || 5 });
         }
         addLog('skill', `${unit.name} pierced ${t.name} with ${skillLabel} (${d} DMG, -MDEF).`);
       }
+      break;
+    }
+    case 'mag_mdef_shred_nearest': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        const dur = sk.durationSec || 12;
+        const shredPct = sk.shredPct || 0.24;
+        spawnFx('beam', unit, t, '#c084fc');
+        const d = dealDamage(unit, t, sk.mult || 1.55, 'magical', {
+          baseHitTp: sk.baseHitTp || 115,
+          label: skillLabel,
+        });
+        if (t.alive) {
+          t.debuffs.push({ type: 'mdefDown', val: shredPct, remaining: dur });
+          spawnPopup(t, `-${Math.round(shredPct * 100)}% MDEF`, 'text-purple-300 font-bold text-xs', -22);
+        }
+        addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} (${d} MATK DMG, -${Math.round(shredPct * 100)}% MDEF for ${dur}s).`);
+      }
+      break;
+    }
+    case 'mag_front_aoe_stun': {
+      const targets = selectTargets(unit, 'frontline_aoe_50', 99, sk.range || 200);
+      const stunSec = sk.stunSec || 0.5;
+      for (const t of targets) {
+        spawnFx('beam', unit, t, '#e879f9');
+        dealDamage(unit, t, sk.mult || 1.40, 'magical', {
+          ccType: 'stun',
+          ccDuration: stunSec,
+          baseHitTp: sk.baseHitTp || 112,
+          label: skillLabel,
+        });
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} across ${targets.length} enemy(s) (${sk.range || 200} range, Stun ${stunSec}s)!`);
       break;
     }
     case 'heal_lowest_tp': {
@@ -1748,7 +2474,10 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       if (ally) {
         spawnFx('orb', unit, ally, '#2dd4bf');
         healUnit(unit, ally, unit.matk * (sk.healMult || 1.55), skillLabel);
-        gainTp(ally, sk.tpGrant || 110, true);
+        const gained = gainTp(ally, sk.tpGrant || 110, true);
+        if (gained > 0) {
+          spawnPopup(ally, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+        }
       }
       break;
     }
@@ -1756,154 +2485,494 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const [ally] = selectAllies(unit, 'lowest_hp_pct', 1);
       if (ally) {
         spawnFx('orb', unit, ally, '#38bdf8');
-        grantShield(unit, ally, unit.matk * (sk.shieldMult || 1.40));
-        ally.buffs.push({ type: 'defUp', val: sk.defPct || 0.20, remaining: 5 });
-        gainTp(ally, sk.tpBoost || 95, true);
+        if (sk.shieldType === 'magic') {
+          grantMagicShield(unit, ally, unit.matk * (sk.shieldMult || 1.40), `${skillKey}_shield_lowest_hp`, sk.shieldDuration || 16);
+        } else {
+          grantPhysicalShield(unit, ally, unit.matk * (sk.shieldMult || 1.40), `${skillKey}_shield_lowest_hp`, sk.shieldDuration || 16);
+        }
+        ally.buffs.push({
+          type: 'defUp',
+          val: sk.defPct ?? 0.20,
+          remaining: sk.durationSec ?? sk.defDuration ?? 5,
+        });        const gained = gainTp(ally, sk.tpBoost || 95, true);
+        if (gained > 0) {
+          spawnPopup(ally, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+        }
         addLog('skill', `${unit.name} protected ${ally.name} with ${skillLabel} (+Shield & +DEF).`);
       }
+      break;
+    }    case 'buff_ally_tp': {
+      const [ally] = selectAllies(unit, 'lowest_tp', 1);
+      if (ally) {
+        const rawTp = sk.tpGrant ?? 260;
+        spawnFx('orb', unit, ally, '#38bdf8');
+        const gained = gainTp(ally, rawTp, true);
+        if (gained > 0) {
+          spawnPopup(ally, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+        }
+        addLog('skill', `${unit.name} cast ${skillLabel} on ${ally.name} (+${Math.round(gained)} TP).`);
+      }
+      break;
+    }
+    case 'ub_magic_barrier_all': {      const allies = selectAllies(unit, 'all_allies');
+      const shieldAmount = unit.ub?.shieldAmount ?? (unit.matk * (unit.ub?.shieldMult ?? 1.50));
+      const shieldDur = unit.ub?.shieldDuration ?? 15;
+      const mdefPct = unit.ub?.mdefPct ?? 0.25;
+      const mdefDur = unit.ub?.mdefDurationSec ?? 12;
+      const healFlatBase = unit.ub?.healFlatBase ?? (5 * 101);
+      const healMatkMult = unit.ub?.healMatkMult ?? 0.25;
+      const rawHeal = healFlatBase + healMatkMult * (unit.matk || 0);
+      allies.forEach((a) => {
+        spawnFx('orb', unit, a, '#38bdf8');
+        grantMagicShield(unit, a, shieldAmount, 'ub_magic_barrier_all', shieldDur);
+        if (mdefPct > 0) {
+          a.buffs.push({ type: 'mdefUp', val: mdefPct, remaining: mdefDur });
+        }
+        if (rawHeal > 0) {
+          healUnit(unit, a, rawHeal, skillLabel);
+        }
+      });
+      addLog('ub', `★ ${unit.name} deployed ${skillLabel} across all allies (Heal, Magic Barrier & +${Math.round(mdefPct * 100)}% MDEF)!`);
+      break;
+    }
+    case 'jhita_deploy_pirate_zone': {
+      const zoneRange = sk.range ?? 200;
+      const zoneDur = sk.durationSec ?? 12;
+      const patkPct = sk.patkPct ?? 0.16;
+      const tpPerSec = sk.tpPerSec ?? 10;      if (!Array.isArray(battle.fields)) battle.fields = [];
+      const fieldId = `jhita_zone_${unit.uid}`;
+      const existingField = battle.fields.find((f) => f.id === fieldId);
+      if (existingField) {
+        existingField.kind = 'jhita_pirate_zone';
+        existingField.sourceUid = unit.uid;
+        existingField.side = unit.side;
+        existingField.label = skillLabel;
+        existingField.x = unit.posX ?? 0;
+        existingField.range = zoneRange;
+        existingField.remaining = zoneDur;
+        existingField.patkPct = patkPct;
+        existingField.tpPerSec = tpPerSec;
+        existingField.tpTickTimer = 1.0;
+      } else {
+        battle.fields.push({
+          id: fieldId,
+          kind: 'jhita_pirate_zone',
+          sourceUid: unit.uid,
+          side: unit.side,
+          label: skillLabel,
+          x: unit.posX ?? 0,
+          range: zoneRange,
+          remaining: zoneDur,
+          patkPct,
+          tpPerSec,
+          tpTickTimer: 1.0,
+        });
+      }
+      spawnFx('aoe', unit, unit, '#38bdf8');
+      addLog('skill', `${unit.name} deployed ${skillLabel} (${zoneRange} range, ${zoneDur}s) for allies!`);
+      break;
+    }
+    case 'jhita_target_phys_tp': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        spawnFx('slash', unit, t, '#f59e0b');
+        const d = dealDamage(unit, t, sk.mult ?? 1.55, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 115,
+          label: skillLabel,
+        });
+        const bonusTp = sk.tpGrant ?? 0;
+        const gained = gainTp(unit, bonusTp, true);
+        if (gained > 0) {
+          spawnPopup(unit, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -26);
+        }
+        addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} (${d} DMG, +${Math.round(gained)} TP).`);
+      }
+      break;
+    }    case 'ub_jhita_leon_sky_slashes': {
+      const patkPct = unit.ub?.patkPct ?? 0.30;
+      const patkDur = unit.ub?.patkDurationSec ?? 18;
+      const totalMult = unit.ub?.mult ?? 5.0;
+      const hits = 4;
+      const fourthShare = unit.ub?.fourthHitShare ?? 0.50;
+      const firstThreeTotal = totalMult * (1 - fourthShare);
+      const firstThreePerHit = firstThreeTotal / 3;
+      const fourthMult = totalMult * fourthShare;
+      const hitInterval = unit.ub?.hitIntervalSec ?? 0.16;
+
+      unit.buffs.push({ type: 'patkUp', val: patkPct, remaining: patkDur });
+      spawnPopup(unit, `+${Math.round(patkPct * 100)}% PATK (${patkDur}s)!`, 'text-amber-300 font-extrabold text-xs', -20);
+      let slashIdx = 0;
+      scheduleMultiHitWave(unit, hits, hitInterval, true, () => {
+        const idx = slashIdx++;
+        const [t] = selectTargets(unit, 'nearest', 1);
+        if (!t || !t.alive) return;
+        const stepMult = idx === 3 ? fourthMult : firstThreePerHit;
+        spawnFx('slash', unit, t, idx === 3 ? '#f97316' : '#38bdf8');
+        dealDamage(unit, t, stepMult, 'physical', {
+          bonusCrit: idx === 3 ? 0.25 : 0,
+        });
+      });
+
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} (+PATK for ${patkDur}s & 4 slashes, 4th hit 50%)!`);
       break;
     }
     case 'dummy_vent': {
       spawnFx('aoe', unit, unit, '#94a3b8');
-      gainTp(unit, sk.tpBoost || 90, true);
+      const gained = gainTp(unit, sk.tpBoost ?? 90, true);
+      if (gained > 0) {
+        spawnPopup(unit, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -26);
+      }
       addLog('action', `${unit.name} vented charge (${skillLabel}).`);
       break;
     }
     case 'ub_aegis_cataclysm': {
-      const targets = selectTargets(unit, 'nearest', 3);
-      const hasStun = Boolean(unit.ub?.desc && unit.ub.desc.toLowerCase().includes('stun'));
+      const targets = selectTargets(unit, 'nearest', unit.ub?.maxTargets ?? 3);
+      const hasStun =
+        typeof unit.ub?.hasStun === 'boolean'
+          ? unit.ub.hasStun
+          : Boolean(unit.ub?.desc && unit.ub.desc.toLowerCase().includes('stun'));
+      const ubMult = unit.ub?.mult ?? 2.25;
+      const stunSec = unit.ub?.stunSec ?? 1.1;
+      const shieldHpPct = unit.ub?.shieldHpPct ?? 0.21;
+      const tauntSec = unit.ub?.tauntDuration ?? 4.5;
       spawnFx('aoe', unit, targets[0] || unit, '#f59e0b');
       targets.forEach((t, idx) => {
-        dealDamage(unit, t, 2.25, 'physical', {
+        dealDamage(unit, t, ubMult, 'physical', {
           ccType: hasStun && idx === 0 ? 'stun' : null,
-          ccDuration: 1.1,
+          ccDuration: stunSec,
         });
       });
-      grantShield(unit, unit, unit.maxHp * 0.28);
-      unit.buffs.push({ type: 'taunt', val: 1, remaining: 4.5 });
+      grantShield(unit, unit, unit.maxHp * shieldHpPct, 'ub_aegis_cataclysm', unit.ub?.shieldDuration ?? 20);
+      unit.buffs.push({ type: 'taunt', val: 1, remaining: tauntSec });
       addLog(
         'ub',
         `★ ${unit.name} unleashed ${skillLabel} (AOE DMG${hasStun ? ', Stun' : ''}, Barrier & Taunt)!`
       );
       break;
-    }
-    case 'ub_crimson_eclipse': {
+    }    case 'ub_crimson_eclipse': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
-        spawnFx('slash', unit, t, '#ef4444');
-        const d1 = dealDamage(unit, t, 1.35, 'physical', { bonusCrit: 0.20 });
-        const d2 = t.alive ? dealDamage(unit, t, 1.35, 'physical', { bonusCrit: 0.20 }) : 0;
-        const total = d1 + d2;
-        healUnit(unit, unit, total * 0.45, skillLabel);
-        unit.buffs.push({ type: 'atkUp', val: 0.20, remaining: 6 });
-        addLog('ub', `★ ${unit.name} executed ${skillLabel} on ${t.name} for ${total} total DMG!`);
+        const atkPct = unit.ub?.atkPct ?? 0.20;
+        const atkDur = unit.ub?.atkDurationSec ?? 6;
+        const hits = unit.ub?.hits ?? 2;
+        const hitInterval = unit.ub?.hitIntervalSec ?? 0.18;
+        const perHitMult = unit.ub?.perHitMult ?? 1.35;
+        const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
+        const leechPct = unit.ub?.leechPct ?? 0.45;
+        unit.buffs.push({ type: 'atkUp', val: atkPct, remaining: atkDur });
+        scheduleMultiHitWave(unit, hits, hitInterval, true, () => {
+          if (!t.alive) return;
+          spawnFx('slash', unit, t, '#ef4444');
+          const d = dealDamage(unit, t, perHitMult, 'physical', { bonusCrit });
+          if (d > 0 && unit.alive) {
+            healUnit(unit, unit, d * leechPct, skillLabel);
+          }
+        });
+        addLog('ub', `★ ${unit.name} executed ${skillLabel} (${hits}-hit wave) on ${t.name}!`);
       }
+      break;
+    }
+    case 'ub_christina_number_avalon': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      const immuneSec = unit.ub?.immuneSec ?? 4;
+      unit.buffs.push({ type: 'physImmune', val: 1, remaining: immuneSec });
+      spawnPopup(unit, `PHYS IMMUNE (${immuneSec}s)`, 'text-amber-300 font-extrabold text-xs', -24);
+      if (t) {
+        spawnFx('slash', unit, t, '#f59e0b');
+        const d = dealDamage(unit, t, unit.ub?.mult ?? 4, 'physical', {
+          guaranteedHit: true,
+          guaranteedCrit: true,
+        });
+        addLog('ub', `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} GUARANTEED CRIT DMG (+${immuneSec}s Physical Immunity)!`);
+      }
+      break;
+    }    case 'ub_neneka_mirror_field': {
+      const fieldRange = unit.ub?.fieldRange ?? 400;
+      const fieldDur = unit.ub?.fieldDuration ?? 18;
+      const matkPct = unit.ub?.matkPct ?? 0.40;
+      const tpGainPct = unit.ub?.tpGainPct ?? 0.30;
+      // Refresh or create Magic ATK + TP Gain Rate field centered on Neneka
+      if (!Array.isArray(battle.fields)) battle.fields = [];
+      const existingField = battle.fields.find((f) => f.sourceUid === unit.uid);
+      if (existingField) {
+        existingField.x = unit.posX ?? 0;
+        existingField.range = fieldRange;
+        existingField.remaining = fieldDur;
+        existingField.matkPct = matkPct;
+        existingField.tpGainPct = tpGainPct;
+      } else {
+        battle.fields.push({
+          id: `field_${unit.uid}`,
+          sourceUid: unit.uid,
+          side: unit.side,
+          label: skillLabel,
+          x: unit.posX ?? 0,
+          range: fieldRange,
+          remaining: fieldDur,
+          matkPct,
+          tpGainPct,
+        });
+      }
+
+      // Summon a clone, or heal existing clone by 50% Max HP while refreshing the zone
+      const dir = unit.side === 'player' ? 1 : -1;
+      const cloneX = Math.max(-920, Math.min(920, (unit.posX ?? 0) + dir * 65));
+      const existingClone = battle.units.find((u) => u.isSummon && u.summonerUid === unit.uid && u.alive);
+      if (existingClone) {
+        const halfHeal = Math.round(existingClone.maxHp * 0.5);
+        const beforeHp = existingClone.hp;
+        existingClone.hp = Math.min(existingClone.maxHp, existingClone.hp + halfHeal);
+        const actualHeal = existingClone.hp - beforeHp;
+        spawnFx('aoe', unit, existingClone, '#e879f9');
+        spawnPopup(existingClone, `+${actualHeal}`, 'pcrd-num-heal font-mono-num text-xl sm:text-2xl', -20);
+      } else {
+        const clone = createCombatUnit(unit.templateId, unit.side, unit.slotIndex + 0.35);
+        clone.name = `${unit.name.split(' ')[0]} (Clone)`;
+        clone.isSummon = true;
+        clone.summonerUid = unit.uid;
+        clone.posX = cloneX;
+        clone.visualX = Math.max(10, Math.min(90, 50 + (cloneX / 1000) * 40));
+        clone.targetVisualX = clone.visualX;
+        clone.facingDir = unit.facingDir ?? dir;
+        battle.units.push(clone);
+        spawnFx('aoe', unit, clone, '#e879f9');
+        spawnPopup(clone, 'MIRROR CLONE!', 'text-fuchsia-300 font-extrabold text-xs', -22);
+      }
+
+      spawnFx('aoe', unit, unit, '#c084fc');
+      spawnPopup(unit, `MIRROR FIELD (${fieldDur}s)`, 'text-fuchsia-200 font-extrabold text-xs', -26);
+      addLog(
+        'ub',
+        `★ ${unit.name} cast ${skillLabel} — summoned a Mirror Clone and deployed a ${fieldRange}-range +${Math.round(matkPct * 100)}% MATK / +${Math.round(tpGainPct * 100)}% TP Gain field (${fieldDur}s)!`
+      );
       break;
     }
     case 'ub_nozomi_idol_stage': {
       const allies = selectAllies(unit, 'all_allies');
-      for (const a of allies) {
-        spawnFx('orb', unit, a, '#facc15');
-        a.buffs.push({ type: 'patkUp', val: 0.28, remaining: 10 });
-      }
+      const allyPatk = unit.ub?.patkPct ?? 0.28;
+      const allyBuffDur = unit.ub?.buffDurationSec ?? 10;
+      const defPct = unit.ub?.defPct ?? 0.45;
       const tauntDur = unit.ub?.tauntDuration || 10;
       const tauntRange = unit.ub?.tauntRange || 250;
-      unit.buffs.push({ type: 'defUp', val: 0.45, remaining: tauntDur });
+      for (const a of allies) {
+        spawnFx('orb', unit, a, '#facc15');
+        a.buffs.push({ type: 'patkUp', val: allyPatk, remaining: allyBuffDur });
+      }
+      unit.buffs.push({ type: 'defUp', val: defPct, remaining: tauntDur });
       unit.buffs.push({ type: 'taunt', val: 1, remaining: tauntDur, range: tauntRange });
       spawnPopup(unit, 'TAUNT & +DEF!', 'text-amber-300 font-extrabold text-xs', -22);
       addLog('ub', `★ ${unit.name} activated ${skillLabel} (+PATK to allies, +PDEF/MDEF & ${tauntRange}-range Taunt for ${tauntDur}s)!`);
       break;
     }
+    case 'ub_llima_frontline_aoe': {
+      const lineTargets = selectTargets(unit, 'all_enemies')
+        .filter((t) => t && t.alive)
+        .sort((a, b) => Math.abs((a.posX ?? 0) - (unit.posX ?? 0)) - Math.abs((b.posX ?? 0) - (unit.posX ?? 0)));
+      const mult = unit.ub?.mult ?? 2.35;
+      const defPct = unit.ub?.defPct ?? 0.45;
+      const defDur = unit.ub?.defDurationSec ?? 12;
+      lineTargets.forEach((t, idx) => {
+        if (!t.alive) return;
+        spawnFx('slash', unit, t, '#f472b6');
+        const damageMultFactor = Math.max(0, 1 - 0.2 * idx);
+        dealDamage(unit, t, mult * damageMultFactor, 'physical');
+      });
+      unit.buffs.push({ type: 'pdefUp', val: defPct, remaining: defDur });
+
+      // Exit off-screen after UB, wait for next action gauge, then rejoin and cast Skill 1
+      unit.exitedForUbRejoin = true;
+      unit.rejoinActionGauge = 0;
+      unit.rejoinCastSkill1OnArrival = false;
+      unit.enteringBattle = false;
+      unit.actionPhase = 'IDLE';
+      unit.queuedAction = null;
+      unit.phaseTimer = 0;
+      unit.phaseDuration = 0;
+      unit.actionGauge = 0;
+      unit.activeAnimKey = 'idle';
+      unit.animProgress = 0;
+      unit.lungeOffset = 0;
+      unit.knockbackOffset = 0;
+      unit.inOpening = Array.isArray(unit.openingLoop) && unit.openingLoop.length > 0;
+      unit.loopIndex = 0;
+      unit.posX = unit.side === 'player' ? -1350 : 1350;
+      unit.visualX = unit.side === 'player' ? -22 : 122;
+      unit.targetVisualX = unit.visualX;
+      unit.animState = 'idle';
+
+      addLog('ub', `🐑 ${unit.name} hit ${lineTargets.length} target(s) in a line (-20% per hit) and exited to rejoin on her next action with Skill 1!`);
+      break;
+    }
     case 'ub_phantom_severance': {
       const [t] = selectTargets(unit, 'lowest_hp', 1);
       if (t) {
+        const mult = unit.ub?.mult ?? 2.90;
+        const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
+        const silenceSec = unit.ub?.silenceSec ?? 2.0;
+        const shredPct = unit.ub?.shredPct ?? 0.30;
+        const shredDur = unit.ub?.shredDurationSec ?? 6;
         moveUnitToTarget(unit, t, { offset: 68, behind: true, fxColor: '#22d3ee', popup: 'SHADOW BLINK!' });
         spawnFx('beam', unit, t, '#22d3ee');
-        const d = dealDamage(unit, t, 2.90, 'physical', {
-          bonusCrit: 0.25,
+        const d = dealDamage(unit, t, mult, 'physical', {
+          bonusCrit,
           ccType: 'silence',
-          ccDuration: 2.0,
+          ccDuration: silenceSec,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'defDown', val: 0.30, remaining: 6 });
+          t.debuffs.push({ type: 'defDown', val: shredPct, remaining: shredDur });
         }
-        addLog('ub', `★ ${unit.name} struck ${t.name} with ${skillLabel} for ${d} DMG (-30% DEF & Silence)!`);
+        addLog('ub', `★ ${unit.name} struck ${t.name} with ${skillLabel} for ${d} DMG (-${Math.round(shredPct * 100)}% DEF & Silence)!`);
       }
       break;
     }
     case 'ub_tamaki_cat_strike': {
       const [t] = selectTargets(unit, 'highest_matk', 1);
       if (t) {
+        const mult = unit.ub?.mult ?? 3.05;
+        const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
+        const shredDur = unit.ub?.shredDurationSec ?? 6;
         moveUnitToTarget(unit, t, { offset: 68, fxColor: '#c084fc', popup: 'POUNCE!', popupClass: 'text-purple-300 font-extrabold text-xs' });
         spawnFx('beam', unit, t, '#c084fc');
-        const d = dealDamage(unit, t, 3.05, 'physical', {
-          bonusCrit: 0.20,
+        const d = dealDamage(unit, t, mult, 'physical', {
+          bonusCrit,
         });
         if (t.alive) {
-          t.debuffs.push({ type: 'matkDown', val: unit.ub?.matkShredPct || 0.28, remaining: 6 });
+          t.debuffs.push({ type: 'matkDown', val: unit.ub?.matkShredPct ?? 0.28, remaining: shredDur });
           spawnPopup(t, '-MATK', 'text-purple-300 font-bold text-xs', -22);
         }
         addLog('ub', `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} DMG & -MATK!`);
       }
       break;
-    }
-    case 'ub_dawnstar_judgment': {
-      const targets = selectTargets(unit, 'nearest', 2);
+    }    case 'ub_dawnstar_judgment': {
+      const targets = selectTargets(unit, 'nearest', unit.ub?.maxTargets || 2);
+      const dmgMult = unit.ub?.mult ?? 2.50;
+      const healMult = unit.ub?.healMult ?? 1.05;
+      const shieldMult = unit.ub?.shieldMult ?? 0.375;
       targets.forEach((t) => {
         spawnFx('beam', unit, t, '#fbbf24');
-        dealDamage(unit, t, 2.50, 'magical');
+        dealDamage(unit, t, dmgMult, 'magical');
       });
       const allies = selectAllies(unit, 'all_allies');
       allies.forEach((a) => {
-        healUnit(unit, a, unit.matk * 1.25, skillLabel);
-        grantShield(unit, a, unit.matk * 0.9);
+        healUnit(unit, a, unit.matk * healMult, skillLabel);
+        grantShield(unit, a, unit.matk * shieldMult, 'ub_dawnstar_judgment', unit.ub?.shieldDuration || 9);
       });
       addLog('ub', `★ ${unit.name} invoked ${skillLabel} (Light strike + team heal & shield)!`);
       break;
     }
     case 'ub_hourglass_paradox': {
       const allies = selectAllies(unit, 'all_allies');
+      const hastePct = unit.ub?.hastePct ?? 0.25;
+      const hasteDur = unit.ub?.hasteDurationSec ?? 6;
+      const tpGrant = unit.ub?.tpGrant ?? 220;
+      const slowPct = unit.ub?.slowPct ?? 0.25;
+      const slowDur = unit.ub?.slowDurationSec ?? 5;
+      const shredPct = unit.ub?.shredPct ?? 0.22;
+      const shredDur = unit.ub?.shredDurationSec ?? 5;
       allies.forEach((a) => {
-        a.buffs.push({ type: 'haste', val: 0.25, remaining: 6 });
-        gainTp(a, 220, true);
+        a.buffs.push({ type: 'haste', val: hastePct, remaining: hasteDur });
+        gainTp(a, tpGrant, true);
         spawnFx('orb', unit, a, '#c084fc');
       });
       const enemies = selectTargets(unit, 'all_enemies');
       enemies.forEach((e) => {
-        e.debuffs.push({ type: 'slow', val: 0.25, remaining: 5 });
-        e.debuffs.push({ type: 'mdefDown', val: 0.22, remaining: 5 });
+        e.debuffs.push({ type: 'slow', val: slowPct, remaining: slowDur });
+        e.debuffs.push({ type: 'mdefDown', val: shredPct, remaining: shredDur });
       });
-      addLog('ub', `★ ${unit.name} warped time with ${skillLabel} (+Haste & +220 TP to allies, Slow/MDEF break to foes)!`);
+      addLog('ub', `★ ${unit.name} warped time with ${skillLabel} (+Haste & +${tpGrant} TP to allies, Slow/MDEF break to foes)!`);
       break;
     }
     case 'ub_cataclysmic_meteor': {
       const enemies = selectTargets(unit, 'all_enemies');
+      const mult = unit.ub?.mult ?? 2.40;
+      const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
+      const shredPct = unit.ub?.shredPct ?? 0.25;
+      const shredDur = unit.ub?.shredDurationSec ?? 6;
+      const burnVal = unit.ub?.burnVal ?? 0.04;
+      const burnDur = Math.max(1, Number(unit.ub?.burnDuration) || 5);
+      const zoneRange = unit.ub?.fieldRange || 240;
+      const anchorEnemy = enemies.find((e) => e && e.alive) || enemies[0] || null;
+      const impactX = anchorEnemy && typeof anchorEnemy.posX === 'number'
+        ? anchorEnemy.posX
+        : (unit.side === 'player' ? 220 : -220);
+
       enemies.forEach((e) => {
         spawnFx('aoe', unit, e, '#f97316');
-        dealDamage(unit, e, 2.40, 'magical', { bonusCrit: 0.15 });
+        dealDamage(unit, e, mult, 'magical', { bonusCrit });
         if (e.alive) {
-          e.debuffs.push({ type: 'mdefDown', val: 0.25, remaining: 6 });
-          const burnSec = Math.round(unit.ub?.burnDuration || 5);
-          e.debuffs.push({
-            type: 'burn',
-            val: 0.04,
-            remaining: burnSec,
-            tickTimer: 1.0,
-          });
+          e.debuffs.push({ type: 'mdefDown', val: shredPct, remaining: shredDur });
         }
       });
-      addLog('ub', `★ ${unit.name} dropped ${skillLabel} across ALL enemies!`);
+
+      if (!Array.isArray(battle.fields)) battle.fields = [];
+      const fieldId = `burn_field_${unit.uid}`;
+      const existingBurnField = battle.fields.find((f) => f.id === fieldId);
+      if (existingBurnField) {
+        existingBurnField.kind = 'burn';
+        existingBurnField.sourceUid = unit.uid;
+        existingBurnField.side = unit.side;
+        existingBurnField.label = 'Scorch Zone';
+        existingBurnField.x = impactX;
+        existingBurnField.range = zoneRange;
+        existingBurnField.remaining = burnDur;
+        existingBurnField.burnVal = burnVal;
+      } else {
+        battle.fields.push({
+          id: fieldId,
+          kind: 'burn',
+          sourceUid: unit.uid,
+          side: unit.side,
+          label: 'Scorch Zone',
+          x: impactX,
+          range: zoneRange,
+          remaining: burnDur,
+          burnVal,
+        });
+      }
+
+      addLog('ub', `★ ${unit.name} dropped ${skillLabel}, leaving a burning zone for ${burnDur}s!`);
       break;
     }
     case 'ub_kyouka_cosmo_flash': {
       const [t] = selectTargets(unit, 'nearest', 1);
       if (t) {
-        spawnFx('beam', unit, t, '#38bdf8');
-        const d = dealDamage(unit, t, 3.25, 'magical', {
-          bonusCrit: 0.15,
-          critMultOverride: unit.ub?.critMultOverride || 4.0,
-        });
-        addLog('ub', `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} MATK DMG (x4 Crit Multiplier)!`);
+        const totalMult = unit.ub?.mult ?? 3.25;
+        const hits = Math.max(1, Math.round(unit.ub?.hits ?? 1));
+        const perHitMult = totalMult / hits;
+        const hitInterval = unit.ub?.hitIntervalSec ?? 0.15;
+        const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
+        const critOverride = unit.ub?.critMultOverride || 4.0;
+
+        if (hits > 1) {
+          let cosmoPulseIndex = 0;
+          scheduleMultiHitWave(unit, hits, hitInterval, true, () => {
+            const currentPulse = cosmoPulseIndex++;
+            if (battle.cutscene && battle.cutscene.casterUid === unit.uid) {
+              battle.cutscene.volleyPulse = currentPulse + 1;
+              battle.cutscene.volleyPulseAge = 0;
+              battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, 0.55);
+            }
+            if (!t.alive) return;
+            spawnFx('beam', unit, t, '#38bdf8');
+            dealDamage(unit, t, perHitMult, 'magical', {
+              bonusCrit,
+              critMultOverride: critOverride,
+            });
+          });
+          addLog('ub', `★ ${unit.name} unleashed ${skillLabel} (${hits}-hit wave, x${critOverride} Crit Multiplier) on ${t.name}!`);
+        } else {
+          if (battle.cutscene && battle.cutscene.casterUid === unit.uid) {
+            battle.cutscene.volleyPulse = 1;
+            battle.cutscene.volleyPulseAge = 0;
+            battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, 0.55);
+          }
+          spawnFx('beam', unit, t, '#38bdf8');
+          const d = dealDamage(unit, t, totalMult, 'magical', {
+            bonusCrit,
+            critMultOverride: critOverride,
+          });
+          addLog('ub', `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} MATK DMG (x${critOverride} Crit Multiplier)!`);
+        }
       }
       break;
     }
@@ -1911,11 +2980,12 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       const maxRange = unit.ub?.range || 900;
       const shiftAmt = unit.ub?.shiftRange || 300;
       const stunSec = unit.ub?.stunSec || 2.5;
+      const mult = unit.ub?.mult ?? 2.15;
       const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
 
       for (const t of targets) {
         spawnFx('slash', unit, t, '#fb7185');
-        dealDamage(unit, t, 2.15, 'physical', {
+        dealDamage(unit, t, mult, 'physical', {
           ccType: 'stun',
           ccDuration: stunSec,
         });
@@ -1949,36 +3019,556 @@ function executeActionCode(unit, actionCode, skillLabel, isUb) {
       break;
     }
     case 'ub_tempest_piercer': {
-      const targets = selectTargets(unit, 'nearest', 2);
+      const targets = selectTargets(unit, 'nearest', unit.ub?.maxTargets ?? 2);
+      const mult = unit.ub?.mult ?? 3.10;
+      const bonusCrit = unit.ub?.bonusCrit ?? 0.30;
       targets.forEach((t) => {
         spawnFx('beam', unit, t, '#34d399');
-        dealDamage(unit, t, 3.10, 'physical', { bonusCrit: 0.30 });
+        dealDamage(unit, t, mult, 'physical', { bonusCrit });
       });
       addLog('ub', `★ ${unit.name} fired ${skillLabel} for massive piercing physical damage!`);
       break;
     }
+    case 'ub_monica_frontline_aoe': {
+      const maxRange = unit.ub?.range ?? 720;
+      const mult = unit.ub?.mult ?? 1.45;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      targets.forEach((t) => {
+        spawnFx('slash', unit, t, '#c084fc');
+        dealDamage(unit, t, mult, 'physical');
+      });
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} across ${targets.length} enemy(s) in ${maxRange} range!`);
+      break;
+    }    case 'ub_ninon_frontline_aoe': {      const maxRange = unit.ub?.range || 750;
+      const hits = unit.ub?.hits || 4;
+      const perHitMult = unit.ub?.perHitMult || 0.64;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      scheduleMultiHitWave(unit, hits, 0.16, true, () => {
+        for (const t of targets) {
+          if (!t.alive) continue;
+          spawnFx('slash', unit, t, '#f97316');
+          dealDamage(unit, t, perHitMult, 'physical');
+        }
+      });
+      addLog(
+        'ub',
+        `★ ${unit.name} unleashed ${skillLabel} (${hits}-hit barrage) across ${targets.length} enemy(s) in ${maxRange} range!`
+      );
+      break;
+    }
+    case 'ub_rino_arrow_rain': {
+      const maxRange = unit.ub?.range || 1150;
+      const hits = unit.ub?.hits || 4;
+      const hitInterval = unit.ub?.hitIntervalSec ?? 0.16;
+      const perHitMult = unit.ub?.perHitMult || 0.72;
+      const critMultOverride = unit.ub?.critMultOverride || 3;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      let volleyIndex = 0;
+      scheduleMultiHitWave(unit, hits, hitInterval, true, () => {
+        const currentVolley = volleyIndex++;
+        if (battle.cutscene && battle.cutscene.customCutsceneStyle === 'rino_arrow_rain') {
+          battle.cutscene.volleyPulse = currentVolley + 1;
+          battle.cutscene.volleyPulseAge = 0;
+          battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, 0.55);
+        }
+        for (const t of targets) {
+          if (!t.alive) continue;
+          spawnFx('aoe', unit, t, '#fb7185');
+          dealDamage(unit, t, perHitMult, 'physical', {
+            critMultOverride,
+          });
+        }
+      });
+      addLog(
+        'ub',
+        `★ ${unit.name} unleashed ${skillLabel} (${hits}-hit volley, ${critMultOverride}x Crit DMG) across ${targets.length} enemy(s) in ${maxRange} range!`
+      );
+      break;
+    }
+    case 'ub_lyra_piercing_arrow': {
+      const maxRange = unit.ub?.range ?? 1400;
+      const baseMult = unit.ub?.mult ?? 3.1;
+      const falloffPerHit = unit.ub?.falloffPerHit ?? 0.2;
+      const bonusCrit = unit.ub?.bonusCrit ?? 0.3;
+      const ubMarkStacks = unit.ub?.markStacks ?? 5;
+      if (battle.cutscene && battle.cutscene.casterUid === unit.uid) {
+        battle.cutscene.volleyPulse = 1;
+        battle.cutscene.volleyPulseAge = 0;
+        battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, 0.75);
+      }
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange)
+        .filter((t) => t && t.alive)
+        .sort((a, b) => Math.abs((a.posX ?? 0) - (unit.posX ?? 0)) - Math.abs((b.posX ?? 0) - (unit.posX ?? 0)));
+
+      targets.forEach((t, idx) => {
+        if (!t.alive) return;
+        const dmgScale = Math.max(0.2, 1 - falloffPerHit * idx);
+        spawnFx('aoe', unit, t, '#4ade80');
+        dealDamage(unit, t, baseMult * dmgScale, 'physical', {
+          bonusCrit,
+          isSkillOrUb: true,
+          markStacks: ubMarkStacks,
+        });
+      });
+
+      addLog(
+        'ub',
+        `★ ${unit.name} fired ${skillLabel} in a straight line across ${targets.length} enemy(s) with ${(falloffPerHit * 100).toFixed(0)}% per-hit falloff!`
+      );
+      break;
+    }    case 'ub_inori_forge_breaker': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        const burnSec = Math.round(unit.ub?.burnDuration || 4);
+        const stunSec = unit.ub?.stunSec || 4.0;
+        const kbPos = unit.ub?.knockbackPos || 1400;
+        const kbPx = unit.ub?.knockbackPx || 65;
+        spawnFx('aoe', unit, t, '#f97316');
+        const d = dealDamage(unit, t, unit.ub?.mult || 2.85, 'physical', {
+          knockbackPos: kbPos,
+          knockbackPx: kbPx,
+          knockbackDuration: 0.65,
+          silentDisplacementPopup: true,
+          ccType: 'stun',
+          ccDuration: stunSec,
+        });
+        if (t.alive) {
+          t.debuffs.push({
+            type: 'burn',
+            val: 0.04,
+            remaining: burnSec,
+            tickTimer: 1.0,
+          });
+          spawnPopup(t, `LAUNCH ${kbPos}!`, 'text-orange-300 font-extrabold text-xs', -26);
+        }
+        addLog(
+          'ub',
+          `★ ${unit.name} crushed ${t.name} with ${skillLabel} for ${d} DMG (Burn ${burnSec}s, Stun ${stunSec}s & Knockback ${kbPos})!`
+        );
+      }
+      break;
+    }
     case 'ub_sanctuary_dew': {
       const allies = selectAllies(unit, 'all_allies');
+      const healMult = unit.ub?.healMult ?? 1.90;
+      const shieldMult = unit.ub?.shieldMult ?? 0.825;
       allies.forEach((a) => {
         spawnFx('orb', unit, a, '#2dd4bf');
-        healUnit(unit, a, unit.matk * 1.90, skillLabel);
-        grantShield(unit, a, unit.matk * 1.10);
-        a.debuffs = a.debuffs.filter((d) => !['burn', 'poison', 'bleed', 'windShear', 'defDown', 'mdefDown', 'slow', 'silence'].includes(d.type));
-      });
+        healUnit(unit, a, unit.matk * healMult, skillLabel);
+        grantShield(unit, a, unit.matk * shieldMult, 'ub_sanctuary_dew', unit.ub?.shieldDuration || 20);
+        a.debuffs = a.debuffs.filter((d) => d?.nonRemovable || !['burn', 'poison', 'bleed', 'windShear', 'defDown', 'mdefDown', 'slow', 'silence'].includes(d.type));      });
       addLog('ub', `★ ${unit.name} blessed the team with ${skillLabel} (Mass heal, barrier & cleanse)!`);
       break;
     }
+    case 'buff_self_taunt_pdef': {
+      const tauntDur = sk.durationSec ?? sk.tauntDuration ?? 12;
+      const tauntRange = sk.tauntRange ?? 999;
+      const pdefPct = sk.pdefPct ?? 0.40;
+      spawnFx('aoe', unit, unit, '#f472b6');
+      unit.buffs.push({ type: 'pdefUp', val: pdefPct, remaining: tauntDur });
+      unit.buffs.push({ type: 'taunt', val: 1, remaining: tauntDur, range: tauntRange });
+      spawnPopup(unit, 'TAUNT & +PDEF!', 'text-pink-300 font-extrabold text-xs', -20);
+      addLog('skill', `${unit.name} activated ${skillLabel} (Taunt all & +${Math.round(pdefPct * 100)}% PDEF for ${tauntDur}s)!`);
+      break;
+    }
+    case 'buff_self_mdef': {
+      const mdefPct = sk.mdefPct ?? 0.40;
+      const dur = sk.durationSec ?? 12;
+      spawnFx('aoe', unit, unit, '#c084fc');
+      unit.buffs.push({ type: 'mdefUp', val: mdefPct, remaining: dur });
+      spawnPopup(unit, `+${Math.round(mdefPct * 100)}% MDEF!`, 'text-purple-300 font-extrabold text-xs', -20);
+      addLog('skill', `${unit.name} activated ${skillLabel} (+${Math.round(mdefPct * 100)}% MDEF for ${dur}s)!`);
+      break;
+    }
+    case 'ub_kuki_succubus_ward': {
+      const healFlatBase = unit.ub?.healFlatBase ?? 600;
+      const healMatkMult = unit.ub?.healMatkMult ?? 1.25;
+      const rawHeal = healFlatBase + healMatkMult * (unit.matk || 0);
+      const shieldAmount = unit.ub?.shieldAmount ?? ((unit.matk || unit.maxHp * 0.12) * (unit.ub?.shieldMult ?? 1.80));
+      const shieldDur = unit.ub?.shieldDuration ?? 15;
+      const magicRedPct = unit.ub?.magicDmgReductionPct ?? 0.25;
+      const magicRedDur = unit.ub?.magicDmgReductionDur ?? 15;
+
+      spawnFx('aoe', unit, unit, '#e879f9');
+      if (rawHeal > 0) {
+        healUnit(unit, unit, rawHeal, skillLabel);
+      }
+      grantMagicShield(unit, unit, shieldAmount, 'ub_kuki_succubus_ward', shieldDur);
+      if (magicRedPct > 0) {
+        unit.buffs.push({ type: 'magicDmgReduction', val: magicRedPct, remaining: magicRedDur });
+      }
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} (Self Heal, Magic Absorb Barrier & Magic DMG Reduction)!`);
+      break;
+    }
+    case 'phys_aoe_low_hp_scale': {
+      const maxRange = sk.range ?? 500;
+      const baseMult = sk.mult ?? 1.55;
+      const floorPct = Math.max(0.01, Math.min(0.99, sk.lowHpFloorPct ?? 0.10));
+      const maxBonusMult = Math.max(1.0, sk.maxLowHpBonusMult ?? 2.0);
+      const hpPct = Math.max(0, Math.min(1, (unit.hp || 0) / Math.max(1, unit.maxHp || 1)));
+      const missingSpan = Math.max(0, 1 - floorPct);
+      const lowHpProgress = missingSpan > 0 ? Math.max(0, Math.min(1, (1 - hpPct) / missingSpan)) : 0;
+      const lowHpScale = 1 + (maxBonusMult - 1) * lowHpProgress;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      for (const t of targets) {
+        if (!t.alive) continue;
+        spawnFx('slash', unit, t, '#fb7185');
+        dealDamage(unit, t, baseMult * lowHpScale, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 115,
+          label: skillLabel,
+        });
+      }
+      addLog('skill', `${unit.name} unleashed ${skillLabel} (${lowHpScale.toFixed(2)}x low-HP scale) across ${targets.length} enemy(s)!`);
+      break;
+    }
+    case 'ally_nearest_tp_cleanse_extend': {
+      const allies = getLivingUnits(unit.side).filter((a) => !a.enteringBattle && !a.hiddenUntilLateEntry && !a.exitedForUbRejoin);
+      const otherAllies = allies.filter((a) => a.uid !== unit.uid);
+      const candidatePool = otherAllies.length > 0 ? otherAllies : allies;
+      const sortedNearest = [...candidatePool].sort(
+        (a, b) => Math.abs((a.posX ?? 0) - (unit.posX ?? 0)) - Math.abs((b.posX ?? 0) - (unit.posX ?? 0))
+      );
+      const targetAlly = otherAllies.length > 0 ? sortedNearest[0] : (allies.length === 0 ? unit : null);
+      if (targetAlly) {
+        const flatTpPct = sk.tpGrantFlatPct ?? 0.50;
+        const flatTpAmt = Math.round((typeof MAX_TP === 'number' ? MAX_TP : 1000) * flatTpPct);
+        const extendRatio = sk.buffExtendRatio ?? 0.50;
+        spawnFx('orb', unit, targetAlly, '#38bdf8');
+        if (flatTpAmt > 0 && !targetAlly.isSummon) {
+          const beforeTp = targetAlly.tp;
+          targetAlly.tp = Math.min(MAX_TP, targetAlly.tp + flatTpAmt);
+          const actualFlat = Math.round(targetAlly.tp - beforeTp);
+          targetAlly.statsTracked.tpGained += actualFlat;
+          if (actualFlat > 0) {
+            spawnPopup(targetAlly, `+${actualFlat} TP`, 'pcrd-num-tp font-mono-num text-base sm:text-lg', -42);
+          }
+        }
+        if (Array.isArray(targetAlly.debuffs)) {
+          targetAlly.debuffs = targetAlly.debuffs.filter((d) => Boolean(d?.nonRemovable));
+        }
+        if (Array.isArray(targetAlly.buffs) && extendRatio > 0) {
+          for (const b of targetAlly.buffs) {
+            if (typeof b.remaining === 'number' && b.remaining < 500) {
+              b.remaining = b.remaining * (1 + extendRatio);
+            }
+          }
+        }
+        spawnPopup(targetAlly, 'CLEANSED & +BUFF DUR!', 'text-sky-300 font-extrabold text-xs', -20);
+        addLog('skill', `${unit.name} used ${skillLabel} on ${targetAlly.name} (+${Math.round(flatTpPct * 100)}% flat TP, cleansed debuffs & +${Math.round(extendRatio * 100)}% buff duration)!`);
+      }
+      break;
+    }
+    case 'ub_serena_low_hp_aoe_buff': {
+      const maxRange = unit.ub?.range ?? 900;
+      const baseMult = unit.ub?.mult ?? 2.35;
+      const floorPct = Math.max(0.01, Math.min(0.99, unit.ub?.lowHpFloorPct ?? 0.10));
+      const maxBonusMult = Math.max(1.0, unit.ub?.maxLowHpBonusMult ?? 2.0);
+      const hpPct = Math.max(0, Math.min(1, (unit.hp || 0) / Math.max(1, unit.maxHp || 1)));
+      const missingSpan = Math.max(0, 1 - floorPct);
+      const lowHpProgress = missingSpan > 0 ? Math.max(0, Math.min(1, (1 - hpPct) / missingSpan)) : 0;
+      const lowHpScale = 1 + (maxBonusMult - 1) * lowHpProgress;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      for (const t of targets) {
+        if (!t.alive) continue;
+        spawnFx('slash', unit, t, '#f43f5e');
+        dealDamage(unit, t, baseMult * lowHpScale, 'physical');
+      }
+      const allyAtkPct = unit.ub?.allyAtkPct ?? 0.25;
+      const buffDur = unit.ub?.buffDurationSec ?? 12;
+      const excludeSelf = unit.ub?.excludeSelfBuff !== false;
+      const allies = selectAllies(unit, 'all_allies').filter((a) => !excludeSelf || a.uid !== unit.uid);
+      for (const a of allies) {
+        spawnFx('orb', unit, a, '#facc15');
+        a.buffs.push({ type: 'atkUp', val: allyAtkPct, remaining: buffDur });
+        spawnPopup(a, `+${Math.round(allyAtkPct * 100)}% P/M DMG!`, 'text-amber-300 font-bold text-xs', -14);
+      }
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} (${lowHpScale.toFixed(2)}x low-HP AoE DMG & +${Math.round(allyAtkPct * 100)}% P/M DMG to ${allies.length} ally(s))!`);
+      break;
+    }
+    case 'mag_target_aoe_atk_down': {
+      const [anchor] = selectTargets(unit, 'nearest', 1);
+      if (anchor) {
+        const aoeRadius = sk.aoeRadius ?? sk.range ?? 100;
+        const mult = sk.mult ?? 1.50;
+        const atkDownPct = sk.atkDownPct ?? 0.22;
+        const dur = sk.durationSec ?? 6;
+        const pool = getLivingUnits(anchor.side).filter((e) => !e.enteringBattle);
+        const splashTargets = pool.filter(
+          (e) => Math.abs((e.posX ?? 0) - (anchor.posX ?? 0)) <= aoeRadius
+        );
+        const affected = splashTargets.length > 0 ? splashTargets : [anchor];
+        affected.forEach((t, idx) => {
+          spawnFx('beam', unit, t, '#c084fc');
+          dealDamage(unit, t, mult, 'magical', {
+            baseHitTp: idx === 0 ? (sk.baseHitTp ?? 115) : 0,
+            label: skillLabel,
+          });
+          if (t.alive) {
+            t.debuffs.push({ type: 'atkDown', val: atkDownPct, remaining: dur });
+            spawnPopup(t, `-${Math.round(atkDownPct * 100)}% ATK`, 'text-purple-300 font-bold text-xs', -20);
+          }
+        });
+        addLog('skill', `${unit.name} cast ${skillLabel} (${affected.length} target(s) within ${aoeRadius} range, -${Math.round(atkDownPct * 100)}% P/M DMG for ${dur}s)!`);
+      }
+      break;
+    }
+    case 'steal_tp_random_enemy': {
+      const foes = getLivingUnits(unit.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle);
+      if (foes.length > 0) {
+        const t = foes[Math.floor(Math.random() * foes.length)];
+        spawnFx('orb', unit, t, '#a855f7');
+        const maxSteal = sk.tpSteal ?? 240;
+        const stolen = Math.min(t.tp, maxSteal);
+        t.tp = Math.max(0, t.tp - stolen);
+        spawnPopup(t, `-${Math.round(stolen)} TP`, 'text-purple-300 font-extrabold text-xs', -20);
+        const recoverRatio = sk.selfRecoverRatio ?? 0.50;
+        const selfRecover = Math.round(stolen * recoverRatio);
+        const actualRecovered = selfRecover > 0 ? gainTp(unit, selfRecover, true) : 0;
+        addLog('skill', `${unit.name} targeted ${t.name} at random with ${skillLabel}, stealing ${Math.round(stolen)} TP (+${Math.round(actualRecovered)} TP self)!`);
+      }
+      break;
+    }
+    case 'ub_lowan_charm_jam': {
+      const enemies = getLivingUnits(unit.side === 'player' ? 'enemy' : 'player').filter((e) => !e.enteringBattle);
+      const mult = unit.ub?.mult ?? 2.35;
+      const tpDrain = unit.ub?.tpDrain ?? 280;
+      const tpGainDownPct = unit.ub?.tpGainDownPct ?? 0.35;
+      const jamDur = unit.ub?.tpJamDurationSec ?? 18;
+      const charmDur = unit.ub?.charmDurationSec ?? 5;
+      enemies.forEach((e) => {
+        if (!e.alive) return;
+        spawnFx('beam', unit, e, '#f472b6');
+        dealDamage(unit, e, mult, 'magical');
+        if (!e.alive) return;
+        const drained = Math.min(e.tp, tpDrain);
+        e.tp = Math.max(0, e.tp - drained);
+        if (drained > 0) {
+          spawnPopup(e, `-${Math.round(drained)} TP`, 'text-fuchsia-300 font-extrabold text-xs', -24);
+        }
+        e.debuffs.push({ type: 'tpGainDown', val: tpGainDownPct, remaining: jamDur });
+        applyCcDebuff(e, 'charm', charmDur, unit.name);
+      });
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} across ${enemies.length} enemy(s) (Magic DMG, -TP & -TP Gain ${jamDur}s, Charm ${charmDur}s)!`);
+      break;
+    }
+    case 'mag_aoe_curse_bloom': {
+      const maxRange = sk.range ?? 500;
+      const mult = sk.mult ?? 1.35;
+      const addStacks = Math.max(1, Math.round(sk.curseStacks ?? 2));
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      targets.forEach((t, idx) => {
+        if (!t.alive) return;
+        spawnFx('beam', unit, t, '#c084fc');
+        dealDamage(unit, t, mult, 'magical', {
+          baseHitTp: idx === 0 ? (sk.baseHitTp ?? 112) : 0,
+          label: skillLabel,
+        });
+        if (t.alive) {
+          applyCurseBloomStacks(t, unit, addStacks);
+        }
+      });
+      addLog('skill', `${unit.name} cast ${skillLabel} across ${targets.length} enemy(s) within ${maxRange} range (+${addStacks} Curse Bloom)!`);
+      break;
+    }
+    case 'ub_plume_strip_curse': {
+      const hits = Math.max(1, Math.round(unit.ub?.hits ?? 3));
+      const hitInterval = unit.ub?.hitIntervalSec ?? 0.16;
+      const totalMult = unit.ub?.mult ?? 1.80;
+      const perHitMult = totalMult / hits;
+      const defShredPct = unit.ub?.defShredPct ?? 0.25;
+      const mdefShredPct = unit.ub?.mdefShredPct ?? 0.25;
+      const shredDur = unit.ub?.shredDurationSec ?? 16;
+      const weaknessPct = unit.ub?.weaknessPct ?? 0.25;
+      const weaknessDur = unit.ub?.weaknessDurationSec ?? 16;
+      const stripPerHit = Math.max(1, Math.round(unit.ub?.stripPerHit ?? 1));
+      const curseStacks = Math.max(1, Math.round(unit.ub?.curseStacks ?? 3));
+      const targets = selectTargets(unit, 'all_enemies').filter((t) => t && t.alive);
+      const debuffedTargets = new Set();
+
+      let hitIdx = 0;
+      scheduleMultiHitWave(unit, hits, hitInterval, true, () => {
+        hitIdx++;
+        for (const t of targets) {
+          if (!t.alive) continue;
+          spawnFx('beam', unit, t, '#e879f9');
+          if (Array.isArray(t.buffs) && t.buffs.length > 0) {
+            for (let s = 0; s < stripPerHit && t.buffs.length > 0; s++) {
+              const stripped = t.buffs.pop();
+              if (stripped) {
+                spawnPopup(t, 'STRIPPED!', 'text-fuchsia-300 font-extrabold text-xs', -26);
+              }
+            }
+          }
+          dealDamage(unit, t, perHitMult, 'magical');
+          if (t.alive && !debuffedTargets.has(t.uid)) {
+            debuffedTargets.add(t.uid);
+            t.debuffs.push({ type: 'defDown', val: defShredPct, remaining: shredDur });
+            t.debuffs.push({ type: 'mdefDown', val: mdefShredPct, remaining: shredDur });
+            t.debuffs.push({ type: 'weakness', val: weaknessPct, remaining: weaknessDur });
+            applyCurseBloomStacks(t, unit, curseStacks);
+          }
+        }
+      });
+
+      addLog(
+        'ub',
+        `★ ${unit.name} unleashed ${skillLabel} (${hits}x hits, ${Math.round(totalMult * 100)}% MATK, Buff Strip, DEF/MDEF Down & Weakness ${shredDur}s + ${curseStacks} Curse Bloom)!`
+      );
+      break;
+    }
+    case 'muimi_kick_stun_kb': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        const stunSec = sk.stunSec ?? 1.5;
+        const kbPos = sk.knockbackPos ?? 200;
+        const kbPx = sk.knockbackPx ?? 50;
+        spawnFx('slash', unit, t, '#fb923c');
+        const d = dealDamage(unit, t, sk.mult ?? 1.35, 'physical', {
+          knockbackPos: kbPos,
+          knockbackPx: kbPx,
+          knockbackDuration: sk.knockbackDuration ?? 0.50,
+          ccType: 'stun',
+          ccDuration: stunSec,
+          baseHitTp: sk.baseHitTp ?? 112,
+          label: skillLabel,
+        });
+        addLog('skill', `${unit.name} kicked ${t.name} with ${skillLabel} (${d} DMG, Stun ${stunSec}s & Knockback ${kbPos})!`);
+      }
+      break;
+    }
+    case 'phys_aoe_def_shred': {
+      const maxRange = sk.range ?? 280;
+      const shredPct = sk.shredPct ?? 0.25;
+      const dur = sk.durationSec ?? 8;
+      const targets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      for (const t of targets) {
+        if (!t.alive) continue;
+        spawnFx('slash', unit, t, '#f59e0b');
+        dealDamage(unit, t, sk.mult ?? 1.25, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 110,
+          label: skillLabel,
+        });
+        if (t.alive) {
+          t.debuffs.push({ type: 'defDown', val: shredPct, remaining: dur });
+          spawnPopup(t, `-${Math.round(shredPct * 100)}% PDEF`, 'text-amber-300 font-bold text-xs', -20);
+        }
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} across ${targets.length} enemy(s) (${maxRange} range, -${Math.round(shredPct * 100)}% PDEF for ${dur}s)!`);
+      break;
+    }
+    case 'ub_muimi_greatsword_stance': {
+      const [t] = selectTargets(unit, 'nearest', 1);
+      if (t) {
+        spawnFx('slash', unit, t, '#f97316');
+        const d = dealDamage(unit, t, unit.ub?.mult ?? 2.40, 'physical');
+        addLog('ub', `★ ${unit.name} struck ${t.name} with ${skillLabel} for ${d} DMG and equipped the Great Sword!`);
+      }
+      unit.gsEquipped = true;
+      unit.gsLoop = Array.isArray(unit.ub?.gsLoop) && unit.ub.gsLoop.length > 0
+        ? [...unit.ub.gsLoop]
+        : Array.isArray(unit.gsLoop) && unit.gsLoop.length > 0
+        ? [...unit.gsLoop]
+        : ['skill1', 'skill2'];
+      unit.gsLoopIndex = 0;
+      unit.gsTpDrainPerSec = unit.ub?.gsTpDrainPerSec ?? 60;
+      unit.gsTpExtendRatio = unit.ub?.gsTpExtendRatio ?? 1.0;
+      unit.gsExtensionTpBonus = 0;
+      spawnPopup(unit, 'GREAT SWORD EQUIPPED!', 'text-amber-300 font-extrabold text-xs', -24);      break;
+    }
     case 'dummy_shockwave': {
+      const mult = unit.ub?.mult ?? 0.85;
       const enemies = selectTargets(unit, 'all_enemies');
       enemies.forEach((e) => {
         spawnFx('aoe', unit, e, '#f59e0b');
-        dealDamage(unit, e, 0.85, 'magical');
+        dealDamage(unit, e, mult, 'magical');
       });
       addLog('action', `${unit.name} emitted ${skillLabel}.`);
       break;
-    }
+    }  }  battle.activeUbPopupScale = false;}
+function triggerMonicaDeathAutoSkill1(defeatedUnit) {
+  if (!battle || !Array.isArray(battle.units) || !defeatedUnit) return;
+  for (const u of battle.units) {
+    if (!u || !u.alive || u.templateId !== 'monica') continue;
+    if (u.monicaAutoSkill1Active) continue;
+    const sk1 = u.autoSkills?.skill1;
+    if (!sk1) continue;
+    u.monicaAutoSkill1Active = true;
+    const ftDur = Math.max(0.2, Number(sk1.followThroughSec ?? 0.36));
+    u.monicaAutoSkill1Timer = ftDur;
+    const prevStep = u.lastExecutedStepKey;
+    u.lastExecutedStepKey = 'skill1';
+    executeActionCode(u, sk1.action || 'buff_all_allies_atk_haste', sk1.name || 'Wings of Encouragement', false);
+    u.lastExecutedStepKey = prevStep;
+    addLog('skill', `⚔️ ${u.name} auto-triggered ${sk1.name || 'Skill 1'} on ${defeatedUnit.name}'s fall without interrupting her action gauge!`);
   }
-  battle.activeUbPopupScale = false;
+}
+
+function findCurseBloomPassiveForTarget(target) {  if (!target || !Array.isArray(battle?.units)) return null;
+  for (const u of battle.units) {
+    if (!u || !u.alive || u.side === target.side) continue;
+    const p = Array.isArray(u.passives)
+      ? u.passives.find((item) => item && item.type === 'on_enemy_debuff_inflicted')
+      : null;
+    if (p) return { sourceUnit: u, passive: p };
+  }
+  return null;
+}
+
+function applyCurseBloomStacks(target, sourceUnit, addStacks = 1, passiveCfg = null) {
+  if (!target || !target.alive) return 0;
+  const count = Math.max(0, Math.round(Number(addStacks) || 0));
+  if (count <= 0) return 0;
+  const maxStacks = Math.max(1, Math.round(Number(passiveCfg?.maxStacks) || 10));
+  const stackPct = Number(passiveCfg?.stackPct ?? 0.03);
+  const slowPct = Number(passiveCfg?.slowPct ?? 0.03);
+  if (!Array.isArray(target.debuffs)) target.debuffs = [];
+  let entry = target.debuffs.find((d) => d && d.type === 'curseBloom');
+  if (!entry) {
+    entry = {
+      type: 'curseBloom',
+      sourceUid: sourceUnit?.uid || null,
+      stacks: 0,
+      stackPct,
+      slowPct,
+      val: 0,
+      remaining: 9999,
+      nonRemovable: true,
+    };
+    target.debuffs.push(entry);
+  }
+  const prevStacks = Math.max(0, Math.round(Number(entry.stacks) || 0));
+  entry.stacks = Math.min(maxStacks, prevStacks + count);
+  entry.stackPct = stackPct;
+  entry.slowPct = slowPct;
+  entry.val = entry.stacks * stackPct;
+  entry.remaining = 9999;
+  entry.nonRemovable = true;
+  const applied = entry.stacks - prevStacks;
+  if (applied > 0) {
+    spawnPopup(target, `+${applied} CURSE (${entry.stacks}/${maxStacks})`, 'text-fuchsia-300 font-extrabold text-xs', -24);
+  }
+  return applied;
+}
+
+function triggerCurseBloomOnDebuffInflicted(target, debuffType) {
+  if (!target || !target.alive || !debuffType || debuffType === 'curseBloom') return;
+  const match = findCurseBloomPassiveForTarget(target);
+  if (!match) return;
+  applyCurseBloomStacks(target, match.sourceUnit, 1, match.passive);
+}function scheduleMultiHitWave(caster, hits, intervalSec, isUb, waveFn) {
+  const totalHits = Math.max(1, Math.round(hits || 1));
+  waveFn(0);
+  if (totalHits <= 1) return;
+  if (!Array.isArray(battle.pendingHits)) battle.pendingHits = [];
+  for (let h = 1; h < totalHits; h++) {
+    battle.pendingHits.push({
+      casterUid: caster?.uid || null,
+      delay: h * intervalSec,
+      isUb: Boolean(isUb),
+      waveIndex: h,
+      run: () => waveFn(h),
+    });
+  }
 }
 
 function updateBuffsAndDebuffs(unit, dt) {
@@ -1989,6 +3579,18 @@ function updateBuffsAndDebuffs(unit, dt) {
     if (unit.buffs[i].remaining <= 0) {
       unit.buffs.splice(i, 1);
     }
+  }
+
+  if (Array.isArray(unit.shieldEntries) && unit.shieldEntries.length > 0) {
+    let changed = false;
+    for (let i = unit.shieldEntries.length - 1; i >= 0; i--) {
+      unit.shieldEntries[i].remaining -= dt;
+      if (unit.shieldEntries[i].remaining <= 0 || unit.shieldEntries[i].amount <= 0) {
+        unit.shieldEntries.splice(i, 1);
+        changed = true;
+      }
+    }
+    if (changed) syncUnitShieldTotals(unit);
   }
 
   const DOT_META = {
@@ -2016,8 +3618,8 @@ function updateBuffsAndDebuffs(unit, dt) {
           unit.speechBubble = null;
           spawnPopup(unit, 'KO!', 'text-red-500 font-extrabold text-sm', -18);
           addLog('ko', `💀 ${unit.name} succumbed to ${dotInfo.name}!`);
-        }
-      }
+          triggerMonicaDeathAutoSkill1(unit);
+        }      }
     }
     d.remaining -= dt;
     if (d.remaining <= 0) {
@@ -2029,23 +3631,41 @@ function updateBuffsAndDebuffs(unit, dt) {
 
   for (const p of unit.passives) {
     if (p.type === 'periodic_aura') {
+      const intervalSec = p.intervalSec ?? 6.2;
       unit.auraTimer += dt;
-      if (unit.auraTimer >= 6.2) {
-        unit.auraTimer -= 6.2;
-        if (unit.templateId === 'sylas_sunweaver') {
-          const frontAlly = [...getLivingUnits(unit.side)].sort((a, b) => a.zoneIndex - b.zoneIndex)[0];
-          if (frontAlly) {
-            gainTp(frontAlly, 75);
-            grantShield(unit, frontAlly, unit.matk * 0.55);
+      if (unit.auraTimer >= intervalSec) {
+        unit.auraTimer -= intervalSec;
+        if (typeof p.tpGrant === 'number' && p.tpGrant > 0) {
+          const tpTarget =
+            p.tpTarget === 'front_ally'
+              ? [...getLivingUnits(unit.side)].sort((a, b) => a.zoneIndex - b.zoneIndex)[0]
+              : unit;
+          if (tpTarget) {
+            const gained = gainTp(tpTarget, p.tpGrant, true);
+            if (gained > 0) {
+              spawnPopup(tpTarget, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+            }
           }
-        } else if (unit.templateId === 'lyra_windpiercer') {
-          unit.buffs.push({ type: 'haste', val: 0.12, remaining: 3.5 });
-          gainTp(unit, 70);
+        }
+        if (typeof p.shieldMult === 'number' && p.shieldMult > 0) {
+          const shieldTarget =
+            p.shieldTarget === 'front_ally'
+              ? [...getLivingUnits(unit.side)].sort((a, b) => a.zoneIndex - b.zoneIndex)[0]
+              : unit;
+          if (shieldTarget) {
+            grantMagicShield(unit, shieldTarget, unit.matk * p.shieldMult, 'passive_aura', p.shieldDuration ?? 12);
+          }
+        }
+        if (p.buff && p.buff.type) {
+          unit.buffs.push({
+            type: p.buff.type,
+            val: p.buff.val ?? 0,
+            remaining: p.buff.durationSec ?? 3.5,
+          });
         }
       }
     }
-  }
-}
+  }}
 
 function updateBattle(rawDt) {
 if (!battle.running || battle.ended || state.paused) return;
@@ -2074,6 +3694,13 @@ if (battle.cutscene && battle.cutscene.remaining > 0) {
   return;
 }
 
+if (battle.cutscene && battle.cutscene.dimensionRemaining > 0) {
+  battle.cutscene.dimensionRemaining = Math.max(0, battle.cutscene.dimensionRemaining - rawDt);
+  if (battle.cutscene.dimensionRemaining === 0 && state.ubPauseRemaining <= 0) {
+    battle.cutscene = null;
+  }
+}
+
 if (battle.hitstopTimer > 0) {
 battle.hitstopTimer -= rawDt;
 updateFrontShiftAndVisualPositions(rawDt * 0.25);
@@ -2081,56 +3708,326 @@ return;
 }
 
 if (state.ubPauseRemaining > 0) {
-state.ubPauseRemaining = Math.max(0, state.ubPauseRemaining - rawDt);
-// While UB emphasis hold is active, only advance the UB caster's windup/speech bubble
-for (const u of battle.units) {
-if (!u.alive) continue;
-if (u.speechBubble) {
-u.speechBubble.ttl -= rawDt * 0.5;
-if (u.speechBubble.ttl <= 0) u.speechBubble = null;
-}
-if (u.queuedAction?.kind === 'ub' && u.actionPhase === 'WINDUP') {
-  u.phaseTimer += rawDt * 0.65;
-  u.animProgress = u.phaseDuration > 0 ? Math.min(0.5, (u.phaseTimer / u.phaseDuration) * 0.5) : 0;
-  if (u.phaseTimer >= u.phaseDuration && u.queuedAction) {
-    const act = u.queuedAction;
-    u.speechBubble = {
-      text: act.callout || act.label,
-      isUb: true,
-      ttl: act.followThroughSec + 0.65,
-    };
-    executeActionCode(u, act.skillDef.action, act.label, true);
-    u.actionPhase = 'FOLLOWTHROUGH';
-    u.phaseTimer = 0;
-    u.phaseDuration = act.followThroughSec;
-    u.animProgress = 0.5;
-    u.queuedAction = null;
-    state.ubPauseRemaining = 0;
-    checkBattleEnd();
-  }
-}
-}
-updateFrontShiftAndVisualPositions(rawDt * 0.35);
-return;
+  state.ubPauseRemaining = Math.max(0, state.ubPauseRemaining - rawDt);
 
+  // Advance multi-hit UB damage waves while all other combatants remain paused
+  if (Array.isArray(battle.pendingHits) && battle.pendingHits.length > 0) {
+    for (let i = battle.pendingHits.length - 1; i >= 0; i--) {
+      const wave = battle.pendingHits[i];
+      if (!wave.isUb) continue;
+      wave.delay -= rawDt;
+      if (wave.delay <= 0) {
+        battle.pendingHits.splice(i, 1);
+        const prevUbScale = battle.activeUbPopupScale;
+        battle.activeUbPopupScale = true;
+        wave.run();
+        battle.activeUbPopupScale = prevUbScale;
+        checkBattleEnd();
+        if (battle.ended) break;
+      }
+    }
+  }
+
+  const hasRemainingUbWaves = Array.isArray(battle.pendingHits) && battle.pendingHits.some((w) => w && w.isUb);
+  if (hasRemainingUbWaves) {
+    state.ubPauseRemaining = Math.max(state.ubPauseRemaining, 0.28);
+    if (battle.cutscene) {
+      battle.cutscene.dimensionRemaining = Math.max(battle.cutscene.dimensionRemaining || 0, 0.32);
+    }
+  }
+
+  // While UB emphasis hold is active, only advance the UB caster's windup/followthrough & popups/FX
+  for (const u of battle.units) {
+    if (!u.alive) continue;
+    if (u.speechBubble) {
+      u.speechBubble.ttl -= rawDt * 0.5;
+      if (u.speechBubble.ttl <= 0) u.speechBubble = null;
+    }
+    if (u.queuedAction?.kind === 'ub' && u.actionPhase === 'WINDUP') {
+      u.phaseTimer += rawDt * 0.65;
+      u.animProgress = u.phaseDuration > 0 ? Math.min(0.5, (u.phaseTimer / u.phaseDuration) * 0.5) : 0;
+      if (u.phaseTimer >= u.phaseDuration && u.queuedAction) {
+        const act = u.queuedAction;
+        u.speechBubble = {
+          text: act.callout || act.label,
+          isUb: true,
+          ttl: act.followThroughSec + 0.65,
+        };
+        state.ubPauseRemaining = 0;
+        executeActionCode(u, act.skillDef.action, act.label, true);
+        u.actionPhase = 'FOLLOWTHROUGH';
+        u.phaseTimer = 0;
+        u.phaseDuration = act.followThroughSec;
+        u.animProgress = 0.5;
+        u.queuedAction = null;
+        checkBattleEnd();
+      }
+    } else if (battle.cutscene?.casterUid === u.uid && u.actionPhase === 'FOLLOWTHROUGH') {
+      u.phaseTimer += rawDt;
+      u.animProgress = u.phaseDuration > 0 ? Math.min(1, 0.5 + (u.phaseTimer / u.phaseDuration) * 0.5) : 1;
+      if (u.phaseTimer >= u.phaseDuration && !hasRemainingUbWaves) {
+        u.actionPhase = 'IDLE';
+        u.phaseTimer = 0;
+        u.phaseDuration = 0;
+        u.actionGauge = 0;
+        u.activeAnimKey = 'idle';
+        u.animProgress = 0;
+      }
+    }
+  }
+
+  for (let i = battle.popups.length - 1; i >= 0; i--) {
+    battle.popups[i].age += rawDt;
+    if (battle.popups[i].age >= battle.popups[i].duration) {
+      battle.popups.splice(i, 1);
+    }
+  }
+
+  for (let i = battle.fxList.length - 1; i >= 0; i--) {
+    battle.fxList[i].age += rawDt;
+    if (battle.fxList[i].age >= battle.fxList[i].duration) {
+      battle.fxList.splice(i, 1);
+    }
+  }
+
+  updateFrontShiftAndVisualPositions(rawDt * 0.35);
+  return;
 }
 
 const dt = rawDt * state.speed;
-battle.timeRemaining = Math.max(0, battle.timeRemaining - dt);
-
-if (state.autoUb) {
+battle.elapsedSec = (Number(battle.elapsedSec) || 0) + dt;
+battle.timeRemaining = battle.elapsedSec;
+const currentStallTier = getAntiStallTier();
+if (currentStallTier > (battle.antiStallTier ?? battle.antiStallMinute ?? 0)) {
+  battle.antiStallTier = currentStallTier;
+  battle.antiStallMinute = currentStallTier;
+  battle.antiStallPulse = 1.0;
+  const sustainPct = Math.round(getAntiStallSustainMultiplier() * 100);
+  const dealtPct = Math.round(getAntiStallDamageDealtMultiplier() * 100);
+  const takenPct = Math.round(getAntiStallDamageTakenMultiplier() * 100);
+  addLog(
+    'system',
+    `🔥 Anti-Stall Lv.${currentStallTier} (${currentStallTier * ANTI_STALL_INTERVAL_SEC}s): Heal/Shield ${sustainPct}% (-25%/30s), DMG Dealt ${dealtPct}% (+25%/30s), DMG Taken ${takenPct}% (+10%/30s) — Arena intensifies!`
+  );
+}
+if ((battle.antiStallPulse || 0) > 0) {
+  battle.antiStallPulse = Math.max(0, (battle.antiStallPulse || 0) - dt * 1.4);
+}
 for (const u of battle.units) {
-if (u.alive && u.tp >= MAX_TP && u.actionPhase === 'IDLE' && !isUnitIncapacitated(u) && !isUnitSilenced(u)) {
-triggerUnionBurst(u);
+  if (
+    u &&
+    u.alive &&
+    !u.isSummon &&
+    typeof u.lateEntranceTimerSec === 'number' &&
+    !u.lateEntranceTriggered &&
+    battle.elapsedSec >= u.lateEntranceTimerSec
+  ) {
+    u.lateEntranceTriggered = true;
+    u.hiddenUntilLateEntry = false;
+    u.enteringBattle = true;
+    u.actionPhase = 'IDLE';
+    u.queuedAction = null;
+    u.phaseTimer = 0;
+    u.phaseDuration = 0;
+    u.actionGauge = 0;
+    u.posX = u.side === 'player' ? -1050 : 1050;
+    u.targetVisualX = 50 + (u.posX / 1000) * 40;
+    u.visualX = u.targetVisualX;
+    u.animState = 'walk';
+    if (u.autoSkills?.skill1) {
+      const s1Def = u.autoSkills.skill1;
+      const baseWindup = s1Def.windupSec ?? 0.34;
+      const baseFollow = s1Def.followThroughSec ?? 0.38;
+      const windupSec = Math.max(PACE_CONFIG.minWindupSec, baseWindup * PACE_CONFIG.phaseDurationMultiplier);
+      const followThroughSec = Math.max(PACE_CONFIG.minFollowThroughSec, baseFollow * PACE_CONFIG.phaseDurationMultiplier);
+      u.inOpening = false;
+      u.loopIndex = 0;
+      u.queuedAction = {
+        kind: 'skill',
+        stepKey: 'skill1',
+        skillDef: s1Def,
+        label: s1Def.name,
+        callout: s1Def.callout || s1Def.name,
+        windupSec,
+        followThroughSec,
+      };
+      u.actionPhase = 'WINDUP';
+      u.phaseTimer = 0;
+      u.phaseDuration = windupSec;
+      u.activeAnimKey = 'skill1';
+      setUnitAnim(u, 'windup', windupSec);
+    }
+    addLog('skill', `💨 ${u.name} entered the battle at 01:24 with ${u.autoSkills?.skill1?.name || 'Skill 1'}!`);
+  }
 }
+
+if (Array.isArray(battle.fields) && battle.fields.length > 0) {
+  for (let i = battle.fields.length - 1; i >= 0; i--) {
+    const f = battle.fields[i];
+    if (f && f.kind === 'jhita_pirate_zone') {
+      f.tpTickTimer = (f.tpTickTimer ?? 1.0) - dt;
+      if (f.tpTickTimer <= 0) {
+        f.tpTickTimer += 1.0;
+        const centerX = typeof f.x === 'number' ? f.x : 0;
+        const zoneRange = f.range || 200;
+        const tpAmt = f.tpPerSec ?? 10;
+        for (const u of battle.units) {
+          if (!u || !u.alive || u.side !== f.side) continue;
+          if (Math.abs((u.posX ?? 0) - centerX) <= zoneRange) {
+            const gained = gainTp(u, tpAmt, false);
+            if (gained > 0) {
+              spawnPopup(u, `+${Math.round(gained)}tp`, 'text-sky-300 font-extrabold text-xs', -22);
+            }
+          }
+        }
+      }
+    }    f.remaining -= dt;    if (f.remaining > 0 && f.kind === 'burn') {
+      for (const target of battle.units) {
+        if (
+          !target ||
+          !target.alive ||
+          target.side === f.side ||
+          target.hiddenUntilLateEntry ||
+          target.exitedForUbRejoin
+        ) {
+          continue;
+        }
+        const inZone = Math.abs((target.posX ?? 0) - (f.x ?? 0)) <= (f.range ?? 240);
+        if (!inZone) continue;
+        if (!Array.isArray(target.debuffs)) target.debuffs = [];
+        const existingBurn = target.debuffs.find((d) => d && d.type === 'burn');
+        if (existingBurn) {
+          existingBurn.val = Math.max(existingBurn.val ?? 0, f.burnVal ?? 0.04);
+          existingBurn.remaining = Math.max(existingBurn.remaining ?? 0, 1.1);
+          if (typeof existingBurn.tickTimer !== 'number') {
+            existingBurn.tickTimer = 1.0;
+          }
+        } else {
+          target.debuffs.push({
+            type: 'burn',
+            val: f.burnVal ?? 0.04,
+            remaining: 1.1,
+            tickTimer: 1.0,
+          });
+        }
+      }
+    }
+    if (f.remaining <= 0) {
+      battle.fields.splice(i, 1);
+    }
+  }
 }
+
+if (Array.isArray(battle.pendingHits) && battle.pendingHits.length > 0) {
+  for (let i = battle.pendingHits.length - 1; i >= 0; i--) {
+    const wave = battle.pendingHits[i];
+    wave.delay -= dt;
+    if (wave.delay <= 0) {
+      battle.pendingHits.splice(i, 1);
+      const prevUbScale = battle.activeUbPopupScale;
+      if (wave.isUb) battle.activeUbPopupScale = true;
+      wave.run();
+      battle.activeUbPopupScale = prevUbScale;
+      checkBattleEnd();
+      if (battle.ended) break;
+    }
+  }
 }
+
+if (state.autoUb && !isUbSequenceLocked()) {
+  for (const u of battle.units) {
+    if (isUbSequenceLocked()) break;
+    if (u.alive && u.ub && !isGsEquipped(u) && u.tp >= MAX_TP && u.actionPhase === 'IDLE' && !isUnitIncapacitated(u) && !isUnitSilenced(u) && !isUnitCharmed(u)) {
+      triggerUnionBurst(u);
+    }
+  }
+}
+const isDummyMode = state.mode === 'dummy';
+const sandbox = isDummyMode ? state.sandboxSettings : null;
 
 for (const u of battle.units) {
-if (!u.alive || u.enteringBattle) continue;
-updateBuffsAndDebuffs(u, dt);
-if (!u.alive) continue;
+  if (sandbox?.noDeaths) {
+    if (!u.alive) u.alive = true;
+    if (u.hp <= 0) u.hp = Math.max(1, Math.round(u.maxHp * 0.25));
+  }
+  if (sandbox?.infiniteTp && u.alive) {
+    u.tp = MAX_TP;
+  }
+  if (u.alive && (u.gsSkillFocusTimer || 0) > 0) {
+    u.gsSkillFocusTimer = Math.max(0, (u.gsSkillFocusTimer || 0) - dt);
+  }
+  if (u.alive && isGsEquipped(u)) {
+    const drainRate = Number(u.gsTpDrainPerSec ?? u.ub?.gsTpDrainPerSec ?? 60);    if (drainRate > 0) {
+      let remainingDrain = drainRate * dt;
+      if ((u.gsExtensionTpBonus || 0) > 0) {
+        const absorbed = Math.min(u.gsExtensionTpBonus, remainingDrain);
+        u.gsExtensionTpBonus = Math.max(0, u.gsExtensionTpBonus - absorbed);
+        remainingDrain -= absorbed;
+      }
+      if (remainingDrain > 0) {
+        u.tp = Math.max(0, (u.tp || 0) - remainingDrain);
+      }
+    }
+    if ((u.tp || 0) <= 0 && (u.gsExtensionTpBonus || 0) <= 0) {
+      u.tp = 0;
+      u.gsExtensionTpBonus = 0;
+      u.gsEquipped = false;
+      u.gsLoopIndex = 0;
+      u.actionGauge = 0;
+      spawnPopup(u, 'GS UNEQUIPPED', 'text-slate-300 font-extrabold text-xs', -20);
+      addLog('system', `${u.name}'s TP reached 0 — Great Sword unequipped!`);
+    }
+  }  if (!u.alive || u.hiddenUntilLateEntry) continue;
+  if (u.exitedForUbRejoin) {
+    updateBuffsAndDebuffs(u, dt);
+    if (!u.alive) continue;
+    u.posX = u.side === 'player' ? -1350 : 1350;
+    u.visualX = u.side === 'player' ? -22 : 122;
+    u.targetVisualX = u.visualX;
+    if (!isUnitIncapacitated(u)) {
+      const effRejoin = getEffectiveStats(u);
+      const atkInterval = Math.max(0.5, u.actionSpeed || 2.0);
+      u.rejoinActionGauge = (u.rejoinActionGauge || 0) + (100 / atkInterval) * effRejoin.hasteMult * dt * PACE_CONFIG.idleGaugeMultiplier;
+      if (u.rejoinActionGauge >= 100) {
+        u.rejoinActionGauge = 0;
+        u.exitedForUbRejoin = false;
+        u.enteringBattle = true;
+        u.rejoinCastSkill1OnArrival = true;
+        u.inOpening = false;
+        u.loopIndex = 0;
+        u.queuedAction = null;
+        u.actionPhase = 'IDLE';
+        u.phaseTimer = 0;
+        u.phaseDuration = 0;
+        u.actionGauge = 0;
+        u.posX = u.side === 'player' ? -1250 : 1250;
+        u.visualX = u.side === 'player' ? -20 : 120;
+        u.targetVisualX = 50 + (u.posX / 1000) * 40;
+        u.activeAnimKey = 'walk';
+        u.animState = 'walk';
+        addLog('skill', `💨 ${u.name} finished her action gauge off-screen and is rushing back in with ${u.autoSkills?.skill1?.name || 'Skill 1'}!`);
+      }
+    }
+    continue;
+  }
 
+  if (u.enteringBattle) continue;
+  updateBuffsAndDebuffs(u, dt);
+  if (!u.alive) {
+    if (sandbox?.noDeaths) {
+      u.alive = true;
+      u.hp = Math.max(1, Math.round(u.maxHp * 0.25));
+    } else {
+      continue;
+    }
+  }
+
+  if (u.monicaAutoSkill1Timer && u.monicaAutoSkill1Timer > 0) {
+    u.monicaAutoSkill1Timer = Math.max(0, u.monicaAutoSkill1Timer - dt);
+    if (u.monicaAutoSkill1Timer === 0) {
+      u.monicaAutoSkill1Active = false;
+    }
+  }
     if (isUnitIncapacitated(u)) {
       interruptActiveWindupIfAny(u, getActiveCcLabel(u) || 'Crowd Control');
       if (u.actionPhase === 'FOLLOWTHROUGH') {
@@ -2153,8 +4050,7 @@ if (!u.alive) continue;
         if (u.actionGauge >= 100) {
           u.actionGauge = 0;
           stepPredeterminedLoop(u);
-        }
-      }
+        }      }
     } else if (u.actionPhase === 'WINDUP') {
       const windupRate = Math.max(
         PACE_CONFIG.windupMinRate,
@@ -2165,9 +4061,14 @@ if (!u.alive) continue;
 
       if (u.phaseTimer >= u.phaseDuration && u.queuedAction) {
         const act = u.queuedAction;
+        if (act.kind !== 'auto' && isGsEquipped(u)) {
+          const focusDur = 0.58;
+          u.gsSkillFocusTimer = focusDur;
+          u.gsSkillFocusDuration = focusDur;
+        }
+        u.lastExecutedStepKey = act.stepKey || null;
         executeActionCode(u, act.skillDef.action, act.label, act.kind === 'ub');
-        if (!battle.running || !u.alive) break;
-
+        u.lastExecutedStepKey = null;        if (!battle.running || !u.alive) break;
         u.actionPhase = 'FOLLOWTHROUGH';
         u.phaseTimer = 0;
         u.phaseDuration = act.followThroughSec;
@@ -2185,8 +4086,7 @@ if (!u.alive) continue;
         u.actionGauge = 0;
         u.activeAnimKey = 'idle';
         u.animProgress = 0;
-      }
-    }
+      }    }
   }
 
   updateFrontShiftAndVisualPositions(dt);
@@ -2210,21 +4110,20 @@ if (!u.alive) continue;
 
 function checkBattleEnd() {
   if (battle.ended) return;
-  const playerAlive = getLivingUnits('player').length;
-  const enemyAlive = getLivingUnits('enemy').length;
+  if (state.mode === 'dummy' && state.sandboxSettings?.noDeaths) {
+    for (const u of battle.units) {
+      if (u.hp <= 0) u.hp = Math.max(1, Math.round(u.maxHp * 0.25));
+      u.alive = true;
+    }
+    return;
+  }
+  const playerAlive = getLivingUnits('player').filter((u) => !u.isSummon).length;
+  const enemyAlive = getLivingUnits('enemy').filter((u) => !u.isSummon).length;
 
   if (enemyAlive === 0) {
     finishBattle('VICTORY', 'Your Squad Prevails!', 'All opposing targets have been defeated.');
   } else if (playerAlive === 0) {
     finishBattle('DEFEAT', 'Squad Fallen', 'Your entire 4-unit lineup was defeated.');
-  } else if (battle.timeRemaining <= 0) {
-    const playerHpPct = sumHpPct('player');
-    const enemyHpPct = sumHpPct('enemy');
-    if (playerHpPct >= enemyHpPct) {
-      finishBattle('TIME VICTORY', 'Decision Victory!', `Time expired with higher remaining HP (${playerHpPct.toFixed(1)}% vs ${enemyHpPct.toFixed(1)}%).`);
-    } else {
-      finishBattle('TIME DEFEAT', 'Time Expired', `Opposing side held higher HP (${enemyHpPct.toFixed(1)}% vs ${playerHpPct.toFixed(1)}%).`);
-    }
   }
 }
 
@@ -2239,6 +4138,7 @@ function finishBattle(badge, title, subtitle) {
   battle.ended = true;
   battle.running = false;
   battle.cutscene = null;
+  battle.pendingHits = [];
   battle.hitstopTimer = 0;
   battle.entranceTimer = 0;
   state.ubPauseRemaining = 0;
@@ -2250,9 +4150,11 @@ function finishBattle(badge, title, subtitle) {
   }
 
   const isWin = badge.includes('VICTORY');
+  if (typeof playBattleResultBgm === 'function') {
+    playBattleResultBgm(isWin);
+  }
   setBattleStatus(badge, 'bg-amber-400/20 text-amber-300 border-amber-400/40');
   addLog('system', `🏁 ${title} — ${subtitle}`);
-
   const badgeEl = document.getElementById('result-badge');
   const titleEl = document.getElementById('result-title');
   const subtitleEl = document.getElementById('result-subtitle');

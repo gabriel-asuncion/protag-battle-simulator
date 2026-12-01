@@ -3,6 +3,8 @@ registerCharacterTemplate({
   name: 'Vespera Nightstep',
   title: 'Rift Skirmisher',
   positionZone: 'flank',
+  distance: 340,
+  attackRange: 340,
   spriteGrid: { row: 1, col: 0 },
   assetsDir: 'js/roster/vespera_nightstep/assets',
   soundDir: 'js/roster/vespera_nightstep/sound_files',
@@ -10,7 +12,7 @@ registerCharacterTemplate({
   voiceDir: 'js/roster/vespera_nightstep/sound_files/voice',
   damageType: 'physical',
   kitFormat: '1 UB • 2 Auto Skills • 1 Passive',
-  stats: { maxHp: 20500, patk: 7500, matk: 0, pcrit: 740, mcrit: 0, pdef: 240, mdef: 230, ppen: 40, mpen: 0, actionSpeed: 1.80, dodge: 85, accuracy: 70, hpRecoveryRate: 20, tpRecoveryRate: 25, waveHpRecovery: 1150, waveTpRecovery: 190, hpReduceRate: 25, tpReduceRate: 15, moveSpeed: 260, critMult: 2.0 },
+  stats: { maxHp: 20500, patk: 7870, matk: 0, pdef: 240, mdef: 230, ppen: 40, mpen: 0, actionSpeed: 1.80, dodge: 85, accuracy: 70, hpRecoveryRate: 20, tpRecoveryRate: 25, waveHpRecovery: 1150, waveTpRecovery: 190, hpReduceRate: 25, tpReduceRate: 15, moveSpeed: 260 },
   openingLoop: ['skill1', 'auto'],
   mainLoop: ['auto', 'skill2', 'auto', 'skill1'],
   ub: {
@@ -19,6 +21,11 @@ registerCharacterTemplate({
     cutsceneKind: 'single_strike',
     windupSec: 0.42,
     followThroughSec: 0.48,
+    mult: 2.90,
+    bonusCrit: 0.30,
+    silenceSec: 2.0,
+    shredPct: 0.30,
+    shredDurationSec: 6,
     desc: 'Blinks to strike the lowest-HP or mid/back enemy for 290% Physical ATK and shreds DEF by 30% for 6s.',
     action: 'ub_phantom_severance',
   },
@@ -42,9 +49,9 @@ registerCharacterTemplate({
       action: 'flank_shred_strike',
       mult: 1.30,
       shredPct: 0.22,
+      durationSec: 5,
       baseHitTp: 112,
-    },
-    skill2: {
+    },    skill2: {
       name: 'Twin Mirage',
       callout: 'Sever in two!',
       windupSec: 0.38,
@@ -56,6 +63,11 @@ registerCharacterTemplate({
     },
   },
   passives: [
-    { name: 'Rift Reflexes', type: 'battle_start', desc: 'Increases own Physical ATK by +22% at the start of battle.' },
+    {
+      name: 'Rift Reflexes',
+      type: 'battle_start',
+      buff: { type: 'patkUp', val: 0.22, durationSec: 999 },
+      desc: 'Increases own Physical ATK by +22% at the start of battle.',
+    },
   ],
 });

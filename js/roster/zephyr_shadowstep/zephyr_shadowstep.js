@@ -3,6 +3,8 @@ registerCharacterTemplate({
   name: 'Zephyr Shadowstep',
   title: 'Nightfang Assassin',
   positionZone: 'flank',
+  distance: 340,
+  attackRange: 340,
   spriteGrid: { row: 1, col: 0 },
   assetsDir: 'js/roster/zephyr_shadowstep/assets',
   soundDir: 'js/roster/zephyr_shadowstep/sound_files',
@@ -10,7 +12,7 @@ registerCharacterTemplate({
   voiceDir: 'js/roster/zephyr_shadowstep/sound_files/voice',
   damageType: 'physical',
   kitFormat: '1 UB • 2 Auto Skills • 1 Passive',
-  stats: { maxHp: 20000, patk: 7700, matk: 0, pcrit: 780, mcrit: 0, pdef: 225, mdef: 225, ppen: 44, mpen: 0, actionSpeed: 1.80, dodge: 90, accuracy: 75, hpRecoveryRate: 20, tpRecoveryRate: 25, waveHpRecovery: 1100, waveTpRecovery: 190, hpReduceRate: 25, tpReduceRate: 15, moveSpeed: 265, critMult: 2.0 },
+  stats: { maxHp: 20000, patk: 8090, matk: 0, pdef: 225, mdef: 225, ppen: 44, mpen: 0, actionSpeed: 1.80, dodge: 90, accuracy: 75, hpRecoveryRate: 20, tpRecoveryRate: 25, waveHpRecovery: 1100, waveTpRecovery: 190, hpReduceRate: 25, tpReduceRate: 15, moveSpeed: 265 },
   openingLoop: ['auto', 'skill1', 'auto'],
   mainLoop: ['auto', 'auto', 'skill2', 'auto', 'auto', 'skill1'],
   ub: {
@@ -19,6 +21,11 @@ registerCharacterTemplate({
     cutsceneKind: 'single_strike',
     windupSec: 0.40,
     followThroughSec: 0.46,
+    mult: 2.90,
+    bonusCrit: 0.30,
+    silenceSec: 2.0,
+    shredPct: 0.30,
+    shredDurationSec: 6,
     desc: 'Teleports to the backline or lowest-HP foe for massive Physical damage and heavy DEF shred.',
     action: 'ub_phantom_severance',
   },
@@ -42,9 +49,9 @@ registerCharacterTemplate({
       action: 'flank_shred_strike',
       mult: 1.35,
       shredPct: 0.22,
+      durationSec: 5,
       baseHitTp: 112,
-    },
-    skill2: {
+    },    skill2: {
       name: 'Merciless Cut',
       callout: 'Finish them!',
       windupSec: 0.36,
@@ -56,6 +63,11 @@ registerCharacterTemplate({
     },
   },
   passives: [
-    { name: 'Phantom Step', type: 'battle_start', desc: 'Increases own Physical ATK by +22% at the start of battle.' },
+    {
+      name: 'Phantom Step',
+      type: 'battle_start',
+      buff: { type: 'patkUp', val: 0.22, durationSec: 999 },
+      desc: 'Increases own Physical ATK by +22% at the start of battle.',
+    },
   ],
 });

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aetherion Crest — Dummy Setup &amp; Custom Settings</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../styles.css" />
+  <script>
+    window.__ROUTE_PREFIX__ = '../../';
+    window.__INITIAL_PAGE__ = 'dummy_draft';
+  </script>
+</head>
+<body class="relative min-h-screen flex flex-col justify-between bg-slate-950 text-slate-50 selection:bg-amber-400 selection:text-slate-950 overflow-x-hidden">
+  <div class="fixed inset-0 z-0 overflow-hidden pointer-events-none">
+    <img src="../../assets/dummy_bg.png" alt="" onerror="this.style.display='none'" class="w-full h-full object-cover object-center" />
+    <div class="arena-bg absolute inset-0 opacity-85"></div>
+  </div>
+
+  <section id="draft-view" class="relative z-10 flex-1 w-full max-w-[1180px] mx-auto p-3 sm:p-5 flex flex-col justify-center gap-3">
+    <div class="bg-slate-900/95 border-2 border-emerald-400/70 rounded-2xl p-3.5 text-slate-50 shadow-xl flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <a href="../../index.html" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-slate-200">&larr; Home</a>
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 font-mono-num text-xs font-extrabold">
+            ROUND <span id="sandbox-round-label">1</span>
+          </span>
+          <label class="text-xs font-bold text-slate-300">
+            Enemy Slots:
+            <select id="sandbox-slot-count" class="ml-1 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-white">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+            </select>
+          </label>
+          <button id="sandbox-next-round-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition">Round +1</button>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap text-xs font-bold">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700 cursor-pointer">
+            <input id="sandbox-disable-ub" type="checkbox" class="accent-amber-400" />
+            <span>UB Toggle Off</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700 cursor-pointer">
+            <input id="sandbox-boss-mode" type="checkbox" class="accent-rose-400" />
+            <span>Boss Mode</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700 cursor-pointer">
+            <input id="sandbox-no-deaths" type="checkbox" class="accent-emerald-400" />
+            <span>No Deaths</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/90 border border-slate-700 cursor-pointer">
+            <input id="sandbox-infinite-tp" type="checkbox" class="accent-sky-400" />
+            <span>Infinite TP</span>
+          </label>
+        </div>
+      </div>
+      <div id="sandbox-enemy-selectors" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"></div>
+    </div>
+
+    <div class="pcrd-draft-shell rounded-3xl overflow-hidden shadow-2xl border-2 border-amber-300/90 bg-slate-50 text-slate-900 flex flex-col">
+      <div class="pcrd-draft-header px-5 py-2.5 flex items-center justify-between text-white">
+        <span class="text-xs font-extrabold bg-slate-950/35 px-2.5 py-1 rounded-lg border border-white/25">PvE Sandbox Draft</span>
+        <h2 id="draft-header-title" class="font-display text-lg sm:text-xl font-extrabold tracking-wide drop-shadow">Assemble Party</h2>
+        <span class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-300 text-slate-950">Dummy</span>
+      </div>
+
+      <div class="px-4 sm:px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div id="enemy-builder-label" class="text-sm font-extrabold text-slate-700">PvE Round Lineup</div>
+          <div class="flex items-center gap-2 mt-1">
+            <span class="px-2 py-0.5 rounded bg-sky-500 text-white text-[10px] font-extrabold uppercase tracking-wide">Party Power</span>
+            <span id="enemy-party-power" class="font-mono-num text-sm font-extrabold text-slate-800">0</span>
+          </div>
+        </div>
+        <div id="enemy-team-builder" class="flex items-center gap-2 sm:gap-2.5 flex-wrap"></div>
+      </div>
+
+      <div class="px-4 sm:px-6 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button data-draft-filter="all" class="draft-filter-btn px-3.5 py-1 rounded-full text-xs font-extrabold bg-blue-600 text-white shadow-sm">All</button>
+          <button data-draft-filter="front" class="draft-filter-btn px-3.5 py-1 rounded-full text-xs font-extrabold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Front</button>
+          <button data-draft-filter="middle" class="draft-filter-btn px-3.5 py-1 rounded-full text-xs font-extrabold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Middle</button>
+          <button data-draft-filter="back" class="draft-filter-btn px-3.5 py-1 rounded-full text-xs font-extrabold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Back</button>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[11px] font-extrabold text-slate-500 uppercase tracking-wide">Auto-Draft:</span>
+          <select id="draft-strategy-select" class="px-2.5 py-1 rounded-full text-xs font-bold bg-white text-slate-700 border border-slate-300 shadow-xs">
+            <option value="balanced">Balanced (Tank + DPS + Supp)</option>
+            <option value="aggro_dive">Aggro Dive (Frontline Rush)</option>
+            <option value="magic_burst">Magic Burst (Mage Cleave)</option>
+            <option value="sustain_stall">Sustain / Stall (Double Tank + Heal)</option>
+            <option value="anti_mage">Anti-Mage Disruption</option>
+            <option value="random">Full Random</option>
+          </select>
+          <button id="draft-strategy-pick-btn" class="px-3 py-1 rounded-full text-xs font-extrabold bg-blue-600 hover:bg-blue-500 text-white shadow-xs transition active:scale-95">Pick Team</button>
+        </div>
+      </div>
+
+      <div class="px-4 sm:px-6 py-4 bg-white">
+        <div id="draft-roster-cards" class="grid grid-cols-4 sm:grid-cols-8 gap-2.5 sm:gap-3"></div>
+      </div>
+
+      <div class="px-4 sm:px-6 py-3.5 bg-slate-100 border-t border-slate-200 flex flex-col lg:flex-row items-center justify-between gap-4">
+        <div class="w-full lg:w-auto">
+          <div class="flex items-center justify-between sm:justify-start gap-3 mb-2">
+            <span class="text-xs sm:text-sm font-extrabold text-slate-700">Current Party <span class="text-[11px] font-semibold text-slate-500">(Back &rarr; Front)</span></span>
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded bg-sky-500 text-white text-[10px] font-extrabold uppercase">Party Power</span>
+              <span id="player-party-power" class="font-mono-num text-sm font-extrabold text-slate-800">0</span>
+            </div>
+          </div>
+          <div id="player-team-builder" class="flex items-center gap-2.5 flex-wrap"></div>
+        </div>
+        <div class="flex items-center gap-3 shrink-0 w-full lg:w-auto justify-end">
+          <a href="../../index.html" id="draft-cancel-btn" class="px-6 py-2.5 rounded-xl font-extrabold text-sm bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-300 shadow transition">Cancel</a>
+          <a href="live/" id="draft-launch-battle-btn" class="pcrd-next-btn px-7 py-2.5 rounded-xl font-extrabold text-sm text-white shadow-lg hover:brightness-105 active:scale-95 transition">Start Battle</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <nav aria-label="Primary Navigation" class="relative z-20 pb-4 sm:pb-5 px-3 flex justify-center">
+    <div class="pcrd-bottom-nav-dock rounded-full px-2 sm:px-3 py-1.5 flex items-center gap-1 sm:gap-2 max-w-full overflow-x-auto">
+      <a href="../../index.html" data-page="lobby" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Home</a>
+      <a href="../character/" data-page="character" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Character</a>
+      <a href="../battle/" data-page="battle_draft" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Battle</a>
+      <a href="./" data-page="dummy_draft" class="pcrd-bottom-nav-tab is-active px-3.5 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Dummy</a>
+    </div>
+  </nav>
+
+  <script src="../../js/roster.js"></script>
+  <script src="../../js/roster/aurelia_starcaller/aurelia_starcaller.js"></script>
+  <script src="../../js/roster/bram_ironclad/bram_ironclad.js"></script>
+  <script src="../../js/roster/christina_kimura/christina_kimura.js"></script>
+  <script src="../../js/roster/corvus_voidweaver/corvus_voidweaver.js"></script>
+  <script src="../../js/roster/elara_moonbloom/elara_moonbloom.js"></script>
+  <script src="../../js/roster/garrick_stoneguard/garrick_stoneguard.js"></script>
+  <script src="../../js/roster/ignis_emberheart/ignis_emberheart.js"></script>
+  <script src="../../js/roster/inori_sakamoto/inori_sakamoto.js"></script>
+  <script src="../../js/roster/jhita_leon/jhita_leon.js"></script>
+  <script src="../../js/roster/kaelen_ashblade/kaelen_ashblade.js"></script>
+  <script src="../../js/roster/kuki_shinomiya/kuki_shinomiya.js"></script>
+  <script src="../../js/roster/kyouka/kyouka.js"></script>  <script src="../../js/roster/llima/llima.js"></script>
+  <script src="../../js/roster/lowan/lowan.js"></script>
+  <script src="../../js/roster/lyra_windpiercer/lyra_windpiercer.js"></script>
+  <script src="../../js/roster/mirella_hexthread/mirella_hexthread.js"></script>
+  <script src="../../js/roster/monica/monica.js"></script>
+  <script src="../../js/roster/muimi/muimi.js"></script>  <script src="../../js/roster/neneka_okada/neneka_okada.js"></script>
+  <script src="../../js/roster/ninon/ninon.js"></script>
+  <script src="../../js/roster/nozomi/nozomi.js"></script>
+  <script src="../../js/roster/orin_pyrecaster/orin_pyrecaster.js"></script>
+  <script src="../../js/roster/plume/plume.js"></script>
+  <script src="../../js/roster/rino_ikeda/rino_ikeda.js"></script>  <script src="../../js/roster/seraphina_dawnblade/seraphina_dawnblade.js"></script>
+  <script src="../../js/roster/serena/serena.js"></script>  <script src="../../js/roster/sylas_sunweaver/sylas_sunweaver.js"></script>
+  <script src="../../js/roster/sylvia_frostbow/sylvia_frostbow.js"></script>
+  <script src="../../js/roster/talia_dewsong/talia_dewsong.js"></script>
+  <script src="../../js/roster/tamaki/tamaki.js"></script>
+  <script src="../../js/roster/training_dummy/training_dummy.js"></script>
+  <script src="../../js/roster/tsumugi/tsumugi.js"></script>
+  <script src="../../js/roster/vespera_nightstep/vespera_nightstep.js"></script>
+  <script src="../../js/roster/yukari/yukari.js"></script>
+  <script src="../../js/roster/zephyr_shadowstep/zephyr_shadowstep.js"></script>
+  <script src="../../js/sprites.js"></script>
+  <script src="../../js/audio.js"></script>
+  <script src="../../js/engine.js"></script>
+  <script src="../../js/ui.js"></script>
+  <script src="../../js/main.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ registerCharacterTemplate({
   title: 'Skywing Commander',
   positionZone: 'center',
   distance: 410,
+  attackRange: 410,
   spriteGrid: { row: 2, col: 1 },
   assetsDir: 'js/roster/monica/assets',
   soundDir: 'js/roster/monica/sound_files',
@@ -13,10 +14,8 @@ registerCharacterTemplate({
   kitFormat: '1 UB • 2 Auto Skills • 1 Passive',
   stats: {
     maxHp: 24000,
-    patk: 6700,
+    patk: 6980,
     matk: 0,
-    pcrit: 560,
-    mcrit: 0,
     pdef: 320,
     mdef: 300,
     ppen: 28,
@@ -42,10 +41,10 @@ registerCharacterTemplate({
     windupSec: 0.48,
     followThroughSec: 0.50,
     range: 720,
-    desc: 'Deals heavy Physical damage (250% PATK) to all enemies within the frontline (720 range).',
+    mult: 1.45,
+    desc: 'Deals Physical damage (145% PATK) to all enemies within the frontline (720 range).',
     action: 'ub_monica_frontline_aoe',
-  },
-  autoSkills: {
+  },  autoSkills: {
     auto: {
       name: 'Rapier Thrust',
       callout: 'En garde!',
@@ -83,6 +82,7 @@ registerCharacterTemplate({
     {
       name: 'Skywing Vanguard',
       type: 'battle_start',
+      buff: { type: 'patkUp', val: 0.20, durationSec: 999 },
       desc: 'Increases own Physical ATK by +20% at the start of battle.',
     },
   ],

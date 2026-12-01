@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aetherion Crest — Dummy Live Battle</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="../../../styles.css" />
+  <script>
+    window.__ROUTE_PREFIX__ = '../../../';
+    window.__INITIAL_PAGE__ = 'dummy_live';
+  </script>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-50 selection:bg-amber-400 selection:text-slate-950 overflow-hidden">
+  <main id="battle-view" class="relative w-screen h-screen overflow-hidden select-none arena-bg flex flex-col justify-between">
+    <div class="pointer-events-none absolute inset-0 grid grid-cols-7 opacity-25 z-0">
+      <div class="border-r border-sky-300/20 h-full"></div>
+      <div class="border-r border-sky-300/20 h-full"></div>
+      <div class="border-r border-cyan-300/20 h-full"></div>
+      <div class="border-r border-amber-300/20 h-full"></div>
+      <div class="border-r border-purple-300/20 h-full"></div>
+      <div class="border-r border-rose-300/20 h-full"></div>
+      <div class="h-full"></div>
+    </div>
+    <div class="arena-floor pointer-events-none absolute inset-x-0 bottom-0 h-[48%] border-t border-sky-200/25 z-0"></div>
+
+    <div class="relative z-20 px-4 sm:px-6 pt-3 flex items-start justify-between gap-3 pointer-events-none">
+      <div id="enemy-ub-deck-wrap" class="pointer-events-auto max-w-[68vw] overflow-x-auto">
+        <div id="enemy-ub-deck" class="flex items-start gap-2 sm:gap-2.5"></div>
+      </div>
+      <span id="hud-mode-label" class="hidden">DUMMY</span>
+      <span id="battle-status-pill" class="hidden">LIVE</span>
+      <div class="flex items-center gap-2.5 shrink-0 pointer-events-auto">
+        <div class="pcrd-timer-pill rounded-full px-3.5 py-1.5 flex items-center gap-2 shadow-lg">
+          <span class="text-emerald-300 text-xs font-mono-num font-extrabold">R<span id="sandbox-round-label">1</span></span>
+          <span id="battle-timer" class="font-mono-num text-xs sm:text-sm font-extrabold text-white">01:30</span>
+        </div>
+        <button id="hud-menu-btn" class="pcrd-menu-btn rounded-xl px-4 py-1.5 font-display text-xs sm:text-sm font-extrabold tracking-wider text-amber-950 shadow-lg hover:brightness-105 active:scale-95 transition">MENU</button>
+      </div>
+    </div>
+
+    <div id="arena-stage" class="relative flex-1 w-full overflow-visible z-10">
+      <div id="ub-dimension-backdrop" class="ub-dimension-backdrop hidden"></div>
+      <div id="fx-layer" class="absolute inset-0 pointer-events-none overflow-visible z-[16]"></div>
+      <div id="arena-units-layer" class="absolute inset-0 z-[15]"></div>
+      <div id="popups-layer" class="absolute inset-0 pointer-events-none overflow-visible z-[28]"></div>
+      <div id="speech-bubbles-layer" class="absolute inset-0 pointer-events-none overflow-visible z-[27]"></div>
+    </div>
+
+    <div id="battle-result-overlay" class="hidden fixed inset-0 z-30 flex flex-col justify-between p-5 sm:p-8 select-none bg-gradient-to-b from-slate-950/65 via-slate-950/40 to-slate-950/85 backdrop-blur-[2px]">
+      <div class="flex items-start justify-center pt-2">
+        <div id="result-achievement-pill" class="bg-slate-900/90 border-2 border-amber-300/80 rounded-2xl px-5 py-2 text-center shadow-xl">
+          <div id="result-badge" class="text-[10px] font-extrabold uppercase tracking-widest text-amber-300">ROUND COMPLETE</div>
+          <div id="result-subtitle" class="text-xs sm:text-sm font-semibold text-slate-100">Sandbox round finished.</div>
+        </div>
+      </div>
+      <div class="my-auto flex flex-col items-center text-center pointer-events-none">
+        <div id="result-title" class="pcrd-result-banner font-display text-6xl sm:text-8xl font-extrabold tracking-wider uppercase">COMPLETE!</div>
+        <div id="result-lineup-strip" class="mt-4 flex flex-wrap items-end justify-center gap-4 sm:gap-8"></div>
+        <div id="result-damage-summary" class="mt-4 w-full max-w-xl bg-slate-950/85 border border-slate-700/80 rounded-2xl p-3 sm:p-4 text-left shadow-2xl pointer-events-auto"></div>
+      </div>
+      <div class="flex items-center justify-center sm:justify-end gap-3 pb-1">
+        <button id="sandbox-next-round-btn" type="button" class="px-5 py-2.5 rounded-xl font-bold text-sm bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-lg transition">Next Round</button>
+        <a href="../" id="overlay-draft-btn" class="px-5 py-2.5 rounded-xl font-bold text-sm bg-slate-900/95 hover:bg-slate-800 text-sky-200 border border-sky-300/40 shadow-lg transition">Dummy Setup</a>
+        <button id="overlay-restart-btn" class="pcrd-next-btn px-7 py-2.5 rounded-xl font-extrabold text-sm text-white shadow-xl hover:brightness-105 active:scale-95 transition">Replay Round</button>
+      </div>
+    </div>
+
+    <div class="relative z-20 px-3 sm:px-6 pb-2 pt-1 flex items-end justify-between gap-2 sm:gap-4 pointer-events-none">
+      <div class="flex-1 flex justify-center sm:justify-start lg:justify-center pointer-events-auto">
+        <div id="ub-deck" class="flex items-end justify-center gap-2 sm:gap-3.5 max-w-full overflow-x-auto px-1 py-1"></div>
+      </div>
+      <div class="flex flex-col items-center gap-2 shrink-0 pointer-events-auto">
+        <button id="auto-ub-btn" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-extrabold text-[11px] sm:text-xs tracking-wide flex items-center justify-center shadow-xl transition active:scale-95">AUTO</button>
+        <button id="speed-cycle-btn" title="Cycle battle speed (0.5x / 1x / 2x / 3x)" class="pcrd-circle-btn w-12 h-12 sm:w-14 sm:h-14 rounded-full font-mono-num font-extrabold text-xs sm:text-sm flex items-center justify-center shadow-xl transition active:scale-95">1x</button>
+      </div>
+    </div>
+
+    <nav aria-label="Primary Navigation" class="relative z-20 pb-3 px-3 flex justify-center pointer-events-auto">
+      <div class="pcrd-bottom-nav-dock rounded-full px-2 sm:px-3 py-1 flex items-center gap-1 sm:gap-2 max-w-full overflow-x-auto">
+        <a href="../../../index.html" data-page="lobby" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Home</a>
+        <a href="../../character/" data-page="character" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Character</a>
+        <a href="../../battle/" data-page="battle_draft" class="pcrd-bottom-nav-tab px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Battle</a>
+        <a href="../" data-page="dummy_draft" class="pcrd-bottom-nav-tab is-active px-3.5 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold whitespace-nowrap">Dummy</a>
+      </div>
+    </nav>
+  </main>
+
+  <div id="ub-cutin-container" class="hidden fixed inset-0 z-40 pointer-events-none overflow-hidden"></div>
+
+  <div id="hud-menu-modal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="font-display text-base sm:text-lg font-extrabold text-amber-300">DUMMY MENU</h2>
+          <p class="text-[11px] text-slate-400">Navigation, pacing, unit inspector &amp; battle log</p>
+        </div>
+        <button id="close-hud-menu-btn" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">Resume</button>
+      </div>
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <a href="../../../index.html" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-200 hover:bg-slate-700">Home</a>
+            <a href="../" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-200 hover:bg-slate-700">Dummy Setup</a>
+          </div>
+          <button id="reset-battle-btn" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950">Restart Round</button>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-2xl p-3">
+          <div class="flex items-center gap-1.5">
+            <button id="pause-toggle-btn" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 hover:bg-sky-400 text-slate-950">Pause</button>
+            <button data-speed="0.5" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-mono-num font-bold text-slate-300 hover:text-white">0.5x</button>
+            <button data-speed="1" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-mono-num font-bold bg-amber-400 text-slate-950">1x</button>
+            <button data-speed="2" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-mono-num font-bold text-slate-300 hover:text-white">2x</button>
+            <button data-speed="3" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-mono-num font-bold text-slate-300 hover:text-white">3x</button>
+          </div>
+        </div>
+        <div id="unit-inspector" class="bg-slate-950/75 border border-slate-800 rounded-2xl p-3.5"></div>
+        <div class="bg-slate-950/75 border border-slate-800 rounded-2xl p-3.5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-slate-300">Combat Log</span>
+            <button id="clear-log-btn" class="text-[11px] text-slate-400 hover:text-slate-200">Clear</button>
+          </div>
+          <div id="battle-log" class="max-h-36 overflow-y-auto space-y-1 text-[11px] font-mono-num pr-1"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="../../../js/roster.js"></script>
+  <script src="../../../js/roster/aurelia_starcaller/aurelia_starcaller.js"></script>
+  <script src="../../../js/roster/bram_ironclad/bram_ironclad.js"></script>
+  <script src="../../../js/roster/christina_kimura/christina_kimura.js"></script>
+  <script src="../../../js/roster/corvus_voidweaver/corvus_voidweaver.js"></script>
+  <script src="../../../js/roster/elara_moonbloom/elara_moonbloom.js"></script>
+  <script src="../../../js/roster/garrick_stoneguard/garrick_stoneguard.js"></script>
+  <script src="../../../js/roster/ignis_emberheart/ignis_emberheart.js"></script>
+  <script src="../../../js/roster/inori_sakamoto/inori_sakamoto.js"></script>
+  <script src="../../../js/roster/jhita_leon/jhita_leon.js"></script>
+  <script src="../../../js/roster/kaelen_ashblade/kaelen_ashblade.js"></script>
+  <script src="../../../js/roster/kuki_shinomiya/kuki_shinomiya.js"></script>
+  <script src="../../../js/roster/kyouka/kyouka.js"></script>  <script src="../../../js/roster/llima/llima.js"></script>
+  <script src="../../../js/roster/lowan/lowan.js"></script>
+  <script src="../../../js/roster/lyra_windpiercer/lyra_windpiercer.js"></script>
+  <script src="../../../js/roster/mirella_hexthread/mirella_hexthread.js"></script>
+  <script src="../../../js/roster/monica/monica.js"></script>
+  <script src="../../../js/roster/muimi/muimi.js"></script>  <script src="../../../js/roster/neneka_okada/neneka_okada.js"></script>
+  <script src="../../../js/roster/ninon/ninon.js"></script>
+  <script src="../../../js/roster/nozomi/nozomi.js"></script>
+  <script src="../../../js/roster/orin_pyrecaster/orin_pyrecaster.js"></script>
+  <script src="../../../js/roster/plume/plume.js"></script>
+  <script src="../../../js/roster/rino_ikeda/rino_ikeda.js"></script>  <script src="../../../js/roster/seraphina_dawnblade/seraphina_dawnblade.js"></script>
+  <script src="../../../js/roster/serena/serena.js"></script>  <script src="../../../js/roster/sylas_sunweaver/sylas_sunweaver.js"></script>
+  <script src="../../../js/roster/sylvia_frostbow/sylvia_frostbow.js"></script>
+  <script src="../../../js/roster/talia_dewsong/talia_dewsong.js"></script>
+  <script src="../../../js/roster/tamaki/tamaki.js"></script>
+  <script src="../../../js/roster/training_dummy/training_dummy.js"></script>
+  <script src="../../../js/roster/tsumugi/tsumugi.js"></script>
+  <script src="../../../js/roster/vespera_nightstep/vespera_nightstep.js"></script>
+  <script src="../../../js/roster/yukari/yukari.js"></script>
+  <script src="../../../js/roster/zephyr_shadowstep/zephyr_shadowstep.js"></script>
+  <script src="../../../js/sprites.js"></script>
+  <script src="../../../js/audio.js"></script>
+  <script src="../../../js/engine.js"></script>
+  <script src="../../../js/ui.js"></script>
+  <script src="../../../js/main.js"></script>
+</body>
+</html>

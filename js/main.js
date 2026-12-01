@@ -22,7 +22,10 @@ document.getElementById('lobby-quick-battle-btn')?.addEventListener('click', () 
 
 document.getElementById('lobby-quick-dummy-btn')?.addEventListener('click', () => {
   state.mode = 'dummy';
-  navigateToPage('battle');
+  if (!Array.isArray(state.playerSelection) || state.playerSelection.length === 0) {
+    state.playerSelection = ['orin_pyrecaster'];
+  }
+  navigateToPage('dummy');
 });
 
 document.getElementById('draft-mode-4v4-btn')?.addEventListener('click', () => {
@@ -37,6 +40,7 @@ document.getElementById('draft-mode-dummy-btn')?.addEventListener('click', () =>
   renderPageViews();
 });
 
+
 document.getElementById('draft-cancel-btn')?.addEventListener('click', () => {
   navigateToPage('lobby');
 });
@@ -48,9 +52,26 @@ document.querySelectorAll('.draft-filter-btn').forEach((btn) => {
   });
 });
 
-document.getElementById('draft-launch-battle-btn')?.addEventListener('click', () => {
-  if (!state.playerSelection.length) return;
+document.getElementById('draft-launch-battle-btn')?.addEventListener('click', (e) => {
+  if (!state.playerSelection.length) {
+    e.preventDefault();
+    return;
+  }
+  if (typeof persistState === 'function') persistState();
+  if (state.mode === 'dummy') {
+    e.preventDefault();
+    navigateToPage('dummy_live');
+    return;
+  }
+  e.preventDefault();
   navigateToPage('battle');
+});
+
+window.addEventListener('pagehide', () => {
+  if (typeof persistState === 'function') persistState();
+});
+window.addEventListener('beforeunload', () => {
+  if (typeof persistState === 'function') persistState();
 });
 
 document.getElementById('dummy-count-select')?.addEventListener('change', (e) => {
@@ -72,8 +93,17 @@ document.getElementById('close-hud-menu-btn')?.addEventListener('click', () => {
 document.getElementById('menu-toggle-mode-btn')?.addEventListener('click', () => {
   state.mode = state.mode === '4v4' ? 'dummy' : '4v4';
   renderTeamBuilders();
-  initBattle({ autoStart: state.page === 'battle' });
+  if (typeof renderPageViews === 'function') {
+    renderPageViews();
+  }
+  if (typeof initBattle === 'function') {
+    initBattle({ autoStart: state.page === 'battle' });
+  }
+  if (typeof renderAllUI === 'function') {
+    renderAllUI();
+  }
 });
+
 
 document.getElementById('pause-toggle-btn')?.addEventListener('click', (e) => {
   state.paused = !state.paused;
@@ -140,8 +170,10 @@ document.getElementById('overlay-restart-btn')?.addEventListener('click', () => 
   initBattle({ autoStart: true });
 });
 
-document.getElementById('overlay-draft-btn')?.addEventListener('click', () => {
-  navigateToPage('draft');
+document.getElementById('overlay-draft-btn')?.addEventListener('click', (e) => {
+  if (typeof persistState === 'function') persistState();
+  if (e.currentTarget?.tagName === 'A') return;
+  navigateToPage(state.mode === 'dummy' ? 'dummy' : 'draft');
 });
 
 document.getElementById('clear-log-btn')?.addEventListener('click', () => {
@@ -228,29 +260,165 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function normalizeInitialPage(rawPage) {
+  const map = {
+    lobby: 'lobby',
+    character: 'viewer',
+    viewer: 'viewer',
+    battle_draft: 'draft',
+    draft: 'draft',
+    battle_live: 'battle',
+    battle: 'battle',
+    dummy_draft: 'draft',
+    dummy_live: 'dummy',
+    dummy: 'dummy',
+  };
+  return map[rawPage] || 'lobby';
+}
+
 let lastTimestamp = performance.now();
 function mainLoop(now) {
   const rawDt = Math.min(0.05, Math.max(0, (now - lastTimestamp) / 1000));
   lastTimestamp = now;
 
-  if (state.page === 'battle') {
-    updateBattle(rawDt);
-    renderArena();
-    renderUbDeck();
-  }
+  try {
+    if (state.page === 'battle' || state.page === 'dummy') {
+      updateBattle(rawDt);
+      renderArena();
+      renderUbDeck();
+    }
 
-  if (typeof updatePreviewAndViewerRigs === 'function') {
-    updatePreviewAndViewerRigs(rawDt);
+    if (typeof updatePreviewAndViewerRigs === 'function') {
+      updatePreviewAndViewerRigs(rawDt);
+    }
+  } catch (err) {
+    console.error('[mainLoop]', err);
   }
 
   requestAnimationFrame(mainLoop);
 }
 
-state.page = 'lobby';
-if (typeof applySmartEnemyStrategy === 'function') {
-  applySmartEnemyStrategy();
+function initDummySandboxControls() {
+  const selectorsWrap = document.getElementById('sandbox-enemy-selectors');
+  const slotCountSel = document.getElementById('sandbox-slot-count');
+  const roundLabel = document.getElementById('sandbox-round-label');
+  if (roundLabel) roundLabel.textContent = String(state.sandboxSettings?.roundNumber || 1);
+
+  if (selectorsWrap && Array.isArray(CHARACTER_TEMPLATES)) {
+    const count = Math.max(1, Math.min(4, Number(state.dummyCount) || 4));
+    const opts = CHARACTER_TEMPLATES.map((t) => `<option value="${t.id}">${t.name}</option>`).join('');
+    selectorsWrap.innerHTML = Array.from({ length: count }, (_, i) => `
+      <div class="bg-slate-950/80 border border-slate-800 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+        <span class="text-[11px] font-extrabold text-slate-400">Slot ${i + 1}</span>
+        <select data-dummy-slot="${i}" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-white">${opts}</select>
+      </div>
+    `).join('');
+    selectorsWrap.querySelectorAll('[data-dummy-slot]').forEach((sel) => {
+      const idx = Number(sel.getAttribute('data-dummy-slot'));
+      sel.value = state.dummyEnemySelection?.[idx] || 'training_dummy';
+      sel.onchange = () => {
+        state.dummyEnemySelection[idx] = sel.value;
+        if (typeof persistState === 'function') persistState();
+        if (typeof renderTeamBuilders === 'function') renderTeamBuilders();
+      };
+    });
+  }
+
+  if (slotCountSel) {
+    slotCountSel.value = String(state.dummyCount || 4);
+    slotCountSel.onchange = (e) => {
+      state.dummyCount = Math.max(1, Math.min(4, Number(e.target.value) || 4));
+      if (typeof persistState === 'function') persistState();
+      initDummySandboxControls();
+      if (typeof renderTeamBuilders === 'function') renderTeamBuilders();
+    };
+  }
+
+  const bindChk = (id, key, restartLive = false) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.checked = Boolean(state.sandboxSettings?.[key]);
+    el.onchange = () => {
+      state.sandboxSettings[key] = el.checked;
+      if (typeof persistState === 'function') persistState();
+      if (restartLive && state.page === 'dummy') {
+        initBattle({ autoStart: true });
+      }
+    };
+  };
+  bindChk('sandbox-disable-ub', 'disableUb', true);
+  bindChk('sandbox-boss-mode', 'bossMode', true);
+  bindChk('sandbox-no-deaths', 'noDeaths', false);
+  bindChk('sandbox-infinite-tp', 'infiniteTp', false);
+
+  const nextRoundBtn = document.getElementById('sandbox-next-round-btn');
+  if (nextRoundBtn) {
+    nextRoundBtn.onclick = () => {
+      state.sandboxSettings.roundNumber = (state.sandboxSettings.roundNumber || 1) + 1;
+      if (typeof persistState === 'function') persistState();
+      if (roundLabel) roundLabel.textContent = String(state.sandboxSettings.roundNumber);
+      if (state.page === 'dummy') {
+        initBattle({ autoStart: true });
+      }
+    };
+  }
 }
-renderTeamBuilders();
-initBattle({ autoStart: false });
-renderAllUI();
-requestAnimationFrame(mainLoop);
+
+let startupInitialized = false;
+function startAppOnce() {
+  if (startupInitialized) return;
+  startupInitialized = true;
+
+  const rawInitial =
+    typeof window !== 'undefined' && window.__INITIAL_PAGE__
+      ? window.__INITIAL_PAGE__
+      : 'lobby';
+  const resolvedPage = normalizeInitialPage(rawInitial);
+  state.page = resolvedPage;
+
+  if (rawInitial === 'dummy_draft' || rawInitial === 'dummy_live' || rawInitial === 'dummy') {
+    state.mode = 'dummy';
+  } else if (rawInitial === 'battle_draft' || rawInitial === 'battle_live' || rawInitial === 'battle') {
+    state.mode = '4v4';
+  }
+
+  if (
+    resolvedPage === 'draft' &&
+    state.mode === '4v4' &&
+    (!Array.isArray(state.enemySelection) || !state.enemySelection.length) &&
+    typeof applySmartEnemyStrategy === 'function'
+  ) {
+    applySmartEnemyStrategy();
+  }
+
+  initDummySandboxControls();
+  if (typeof renderTeamBuilders === 'function') {
+    renderTeamBuilders();
+  }
+
+  const autoStart = resolvedPage === 'battle' || resolvedPage === 'dummy';
+  if (typeof initBattle === 'function') {
+    initBattle({ autoStart });
+  }
+
+  if (resolvedPage === 'viewer' && typeof openCharacterViewer === 'function') {
+    openCharacterViewer();
+  }
+
+  renderAllUI({ immediate: true });
+  if (typeof syncBgmForPage === 'function') {
+    syncBgmForPage(resolvedPage, { newBattle: autoStart });
+    const resumeBgmOnGesture = () => {
+      syncBgmForPage(state.page, { newBattle: false });
+    };
+    window.addEventListener('pointerdown', resumeBgmOnGesture, { once: true });
+    window.addEventListener('keydown', resumeBgmOnGesture, { once: true });
+  }
+  requestAnimationFrame(mainLoop);
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', startAppOnce, { once: true });
+} else {
+  startAppOnce();
+}

@@ -7,7 +7,7 @@ function renderPageViews() {
   const draftView = document.getElementById('draft-view');
   const battleView = document.getElementById('battle-view');
 
-  const isBattle = state.page === 'battle';
+  const isBattle = state.page === 'battle' || state.page === 'dummy';
   if (nonBattleHeader) {
     nonBattleHeader.classList.toggle('hidden', isBattle);
   }
@@ -65,7 +65,7 @@ function renderPageViews() {
   }
 
   const showcase = document.getElementById('lobby-showcase-sprites');
-  if (showcase) {
+  if (showcase && state.page === 'lobby' && showcase.dataset.rendered !== '1') {
     const sampleIds = [
       'bram_ironclad',
       'vespera_nightstep',
@@ -85,6 +85,7 @@ function renderPageViews() {
         `;
       })
       .join('');
+    showcase.dataset.rendered = '1';
   }
 
   const draftFilter = state.draftFilter || 'all';
@@ -98,7 +99,7 @@ function renderPageViews() {
   });
 
   const draftCards = document.getElementById('draft-roster-cards');
-  if (draftCards) {
+  if (draftCards && state.page === 'draft') {
     const zoneGroup = (z) =>
       z === 'vanguard' || z === 'frontline'
         ? 'front'
@@ -109,56 +110,61 @@ function renderPageViews() {
     const filteredRoster = CHARACTER_TEMPLATES.filter(
       (c) => draftFilter === 'all' || zoneGroup(c.positionZone) === draftFilter
     );
+    const draftSig = `${draftFilter}|${CHARACTER_TEMPLATES.length}|${state.playerSelection.join(',')}`;
 
-    draftCards.innerHTML = filteredRoster
-      .map((c) => {
-        const inPlayer = state.playerSelection.includes(c.id);
-        const grp = zoneGroup(c.positionZone).toUpperCase();
-        return `
-          <button data-draft-id="${c.id}" title="${c.name} (${c.positionZone})" class="relative aspect-square rounded-2xl border-2 ${
-            inPlayer ? 'border-amber-400 ring-2 ring-amber-300/70' : 'border-slate-300 hover:border-sky-400'
-          } bg-gradient-to-b from-blue-900 to-indigo-950 overflow-hidden transition active:scale-95">
-            <div class="pcrd-head-portrait ${inPlayer ? 'brightness-75' : ''}">
-              ${renderCharacterHeadSprite({ templateId: c.id, name: c.name })}
-            </div>
-            <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-950/80 text-[9px] font-extrabold text-amber-200">${grp}</span>
-            ${
-              inPlayer
-                ? `<span class="absolute top-1 right-1 w-6 h-6 rounded-full bg-amber-400 border-2 border-white text-slate-950 font-black text-xs flex items-center justify-center shadow">✓</span>`
-                : ''
-            }
-            <div class="absolute inset-x-0 bottom-0 bg-slate-950/80 text-[10px] font-bold text-white truncate px-1 py-0.5 text-center">
-              ${c.name.split(' ')[0]}
-            </div>
-          </button>
-        `;
-      })
-      .join('');
+    if (draftCards.dataset.draftSig !== draftSig) {
+      draftCards.dataset.draftSig = draftSig;
+      draftCards.innerHTML = filteredRoster
+        .map((c) => {
+          const inPlayer = state.playerSelection.includes(c.id);
+          const grp = zoneGroup(c.positionZone).toUpperCase();
+          return `
+            <button data-draft-id="${c.id}" title="${c.name} (${c.positionZone})" class="relative aspect-square rounded-2xl border-2 ${
+              inPlayer ? 'border-amber-400 ring-2 ring-amber-300/70' : 'border-slate-300 hover:border-sky-400'
+            } bg-gradient-to-b from-blue-900 to-indigo-950 overflow-hidden transition active:scale-95">
+              <div class="pcrd-head-portrait ${inPlayer ? 'brightness-75' : ''}">
+                ${renderCharacterHeadSprite({ templateId: c.id, name: c.name })}
+              </div>
+              <span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-950/80 text-[9px] font-extrabold text-amber-200">${grp}</span>
+              ${
+                inPlayer
+                  ? `<span class="absolute top-1 right-1 w-6 h-6 rounded-full bg-amber-400 border-2 border-white text-slate-950 font-black text-xs flex items-center justify-center shadow">✓</span>`
+                  : ''
+              }
+              <div class="absolute inset-x-0 bottom-0 bg-slate-950/80 text-[10px] font-bold text-white truncate px-1 py-0.5 text-center">
+                ${c.name.split(' ')[0]}
+              </div>
+            </button>
+          `;
+        })
+        .join('');
 
-    draftCards.querySelectorAll('[data-draft-id]').forEach((btn) => {
-      const id = btn.getAttribute('data-draft-id');
-      const tpl = getTemplateById(id);
-      if (tpl) bindCharacterTooltip(btn, tpl);
-      btn.addEventListener('click', () => {
-        hideCharacterTooltip();
-        const existingIdx = state.playerSelection.indexOf(id);
-        if (existingIdx >= 0) {
-          state.playerSelection.splice(existingIdx, 1);
-        } else if (state.playerSelection.length < 4) {
-          state.playerSelection.push(id);
-        }
-        // Auto-arrange: left = furthest back (highest rangeCenter/distance), right = closest to center
-        state.playerSelection.sort((a, b) => {
-          const ta = getTemplateById(a);
-          const tb = getTemplateById(b);
-          const za = ta.distance ?? POSITION_ZONES.find((p) => p.id === ta.positionZone)?.rangeCenter ?? 465;
-          const zb = tb.distance ?? POSITION_ZONES.find((p) => p.id === tb.positionZone)?.rangeCenter ?? 465;
-          return zb - za;
+      draftCards.querySelectorAll('[data-draft-id]').forEach((btn) => {
+        const id = btn.getAttribute('data-draft-id');
+        const tpl = getTemplateById(id);
+        if (tpl) bindCharacterTooltip(btn, tpl);
+        btn.addEventListener('click', () => {
+          hideCharacterTooltip();
+          const existingIdx = state.playerSelection.indexOf(id);
+          if (existingIdx >= 0) {
+            state.playerSelection.splice(existingIdx, 1);
+          } else if (state.playerSelection.length < 4) {
+            state.playerSelection.push(id);
+          }
+          // Auto-arrange: left = furthest back (highest rangeCenter/distance), right = closest to center
+          state.playerSelection.sort((a, b) => {
+            const ta = getTemplateById(a);
+            const tb = getTemplateById(b);
+            const za = ta.distance ?? POSITION_ZONES.find((p) => p.id === ta.positionZone)?.rangeCenter ?? 465;
+            const zb = tb.distance ?? POSITION_ZONES.find((p) => p.id === tb.positionZone)?.rangeCenter ?? 465;
+            return zb - za;
+          });
+          renderTeamBuilders();
+          renderAllUI();
         });
-        renderTeamBuilders();
-        renderPageViews();
       });
-    });
+    }
+
   }
 }
 
@@ -166,7 +172,7 @@ function renderWindupSpeechBubbles() {
   const layer = document.getElementById('speech-bubbles-layer');
   if (!layer) return;
 
-  const activeSpeakers = battle.units.filter((u) => u.alive && u.speechBubble);
+  const activeSpeakers = battle.units.filter((u) => u.alive && !u.hiddenUntilLateEntry && !u.exitedForUbRejoin && u.speechBubble);
   layer.innerHTML = activeSpeakers
     .map((u) => {
       const yStagger = (u.slotIndex - 1.5) * 14;
@@ -175,8 +181,9 @@ function renderWindupSpeechBubbles() {
         ? 'bg-amber-300 text-slate-950 border-2 border-white font-extrabold'
         : 'bg-white text-slate-950 border-2 border-slate-800 font-extrabold';
 
+      const bubbleOffsetPx = typeof hasActionFrames === 'function' && hasActionFrames(u.templateId) ? 114 : 88;
       return `
-        <div class="windup-speech-bubble absolute ${bubbleStyle} rounded-full px-3 py-1 text-[11px] sm:text-xs leading-tight shadow-xl" data-bubble-left="${u.visualX.toFixed(2)}% + ${totalOffsetPx.toFixed(1)}px" data-bubble-top="calc(64% + ${yStagger}px - 88px)">
+        <div class="windup-speech-bubble absolute ${bubbleStyle} rounded-full px-3 py-1 text-[11px] sm:text-xs leading-tight shadow-xl" data-bubble-left="${u.visualX.toFixed(2)}% + ${totalOffsetPx.toFixed(1)}px" data-bubble-top="calc(64% + ${yStagger}px - ${bubbleOffsetPx}px)">
           ${u.speechBubble.text}
         </div>
       `;
@@ -215,37 +222,134 @@ function getUnifiedActionBarPct(unit) {
 
 function renderArena() {
   const cutinEl = document.getElementById('ub-cutin-container');
+  const dimEl = document.getElementById('ub-dimension-backdrop');
   const ubCameraActive = Boolean(
-    battle.cutscene && (battle.cutscene.remaining > 0 || state.ubPauseRemaining > 0)
+    battle.cutscene &&
+      (battle.cutscene.remaining > 0 || battle.cutscene.dimensionRemaining > 0 || state.ubPauseRemaining > 0)
   );
   if (cutinEl && (!battle.cutscene || battle.cutscene.remaining <= 0)) {
     cutinEl.innerHTML = '';
     cutinEl.classList.add('hidden');
   }
-
-  // Dynamic Camera Zoom & Framing during UB Cutscene / Impact
-  const arenaStage = document.getElementById('arena-stage');
-  if (arenaStage) {
-    if (ubCameraActive) {
-      const originX = battle.cutscene.cameraOriginX ?? 50;
-      const scale = battle.cutscene.cameraScale ?? 1.22;
-      arenaStage.style.transformOrigin = `${originX.toFixed(1)}% 62%`;
-      arenaStage.style.transform = `scale(${scale.toFixed(2)})`;
-    } else {
-      arenaStage.style.transformOrigin = '50% 62%';
-      arenaStage.style.transform = 'scale(1)';
+  if (dimEl) {
+    if (ubCameraActive && battle.cutscene) {
+      const theme = battle.cutscene.dimensionTheme || 'theme-crimson';
+      const dimKey = `${battle.cutscene.casterUid}_${battle.cutscene.ubName}`;
+      if (dimEl.dataset.dimKey !== dimKey || dimEl.classList.contains('hidden')) {
+        dimEl.dataset.dimKey = dimKey;
+        dimEl.className = `ub-dimension-backdrop ${theme}`;
+        dimEl.innerHTML = `
+          <div class="ub-dimension-rays"></div>
+          <div class="ub-dimension-floor"></div>
+          <div class="ub-dimension-flash"></div>
+          <div class="ub-dimension-banner">★ ${battle.cutscene.ubName || 'UNION BURST'}</div>
+        `;
+      }
+    } else if (!dimEl.classList.contains('hidden')) {
+      dimEl.classList.add('hidden');
+      dimEl.innerHTML = '';
+      delete dimEl.dataset.dimKey;
     }
   }
 
-  const timerEl = document.getElementById('battle-timer');
+  const stallTier = typeof getAntiStallTier === 'function' ? getAntiStallTier() : 0;
+  const stallIntensity = typeof getAntiStallArenaIntensity === 'function' ? getAntiStallArenaIntensity() : Math.min(1, stallTier * 0.16);
+  const stallPulse = Number(battle?.antiStallPulse || 0);
+
+  let stallOverlay = document.getElementById('anti-stall-intensity-layer');
+  if (!stallOverlay && document.getElementById('arena-stage')?.parentElement) {
+    stallOverlay = document.createElement('div');
+    stallOverlay.id = 'anti-stall-intensity-layer';
+    stallOverlay.className = 'absolute inset-0 pointer-events-none z-[18] transition-all duration-300';
+    document.getElementById('arena-stage').parentElement.appendChild(stallOverlay);
+  }
+  if (stallOverlay) {
+    if (stallTier > 0 && (state.page === 'battle' || state.page === 'dummy')) {
+      const vigAlpha = Math.min(0.62, 0.14 + stallIntensity * 0.42 + stallPulse * 0.16).toFixed(2);
+      const glowAlpha = Math.min(0.38, 0.06 + stallIntensity * 0.25 + stallPulse * 0.14).toFixed(2);
+      stallOverlay.style.opacity = '1';
+      stallOverlay.style.background = `radial-gradient(circle at 50% 58%, rgba(239, 68, 68, ${glowAlpha}) 0%, rgba(127, 29, 29, ${(vigAlpha * 0.45).toFixed(2)}) 58%, rgba(24, 9, 14, ${vigAlpha}) 100%)`;
+      stallOverlay.style.boxShadow = `inset 0 0 ${Math.round(36 + stallTier * 18 + stallPulse * 24)}px rgba(248, 113, 113, ${Math.min(0.65, 0.18 + stallTier * 0.08 + stallPulse * 0.2).toFixed(2)})`;
+    } else {
+      stallOverlay.style.opacity = '0';
+      stallOverlay.style.background = 'transparent';
+      stallOverlay.style.boxShadow = 'none';
+    }
+  }
+
+  // Dynamic Camera Zoom & Framing during UB Cutscene / Impact or Active Battle Framing
+  const arenaStage = document.getElementById('arena-stage');
+  const activeGsFocusForCamera = battle.units.find(
+    (unit) => unit && unit.alive && isGsEquipped(unit) && (unit.gsSkillFocusTimer || 0) > 0
+  );
+  const gsCameraBoost = activeGsFocusForCamera
+    ? Math.sin(
+        Math.max(
+          0,
+          Math.min(
+            1,
+            (activeGsFocusForCamera.gsSkillFocusTimer || 0) /
+              Math.max(0.1, activeGsFocusForCamera.gsSkillFocusDuration || 0.58)
+          )
+        ) * Math.PI
+      ) * 0.08
+    : 0;
+
+  if (arenaStage) {
+    const stallZoom = stallTier > 0 ? Math.min(1.08, 1 + stallIntensity * 0.07 + stallPulse * 0.025) : 1;
+    const stallContrast = (1 + stallIntensity * 0.16 + stallPulse * 0.08).toFixed(2);
+    const stallSaturate = (1 + stallIntensity * 0.35 + stallPulse * 0.18).toFixed(2);
+    arenaStage.style.filter = stallTier > 0 ? `contrast(${stallContrast}) saturate(${stallSaturate})` : '';
+    if (ubCameraActive) {
+      const originX = battle.cutscene.cameraOriginX ?? 50;
+      const scale = Math.max(battle.cutscene.cameraScale ?? 1.22, (battle.cutscene.cameraScale ?? 1.22) * stallZoom);
+      arenaStage.style.transformOrigin = `${originX.toFixed(1)}% 62%`;
+      arenaStage.style.transform = `scale(${scale.toFixed(2)})`;
+    } else {
+      const framedUnits = battle.units.filter(
+        (u) => u && u.alive && !u.hiddenUntilLateEntry && !u.exitedForUbRejoin && !u.enteringBattle
+      );
+      if (framedUnits.length > 0) {
+        const xs = framedUnits.map((u) => (Number.isFinite(u.visualX) ? u.visualX : 50));
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const rawSpan = Math.max(8, maxX - minX);
+        const paddedSpan = rawSpan + 28;
+        const fitScale = Math.max(0.80, Math.min(1.22, 68 / paddedSpan));
+        const effectiveGsBoost = gsCameraBoost * 1.5;
+        const maxSafeScale = Math.max(0.86, Math.min(1.28, fitScale + 0.14));
+        const dynamicScale = Math.max(0.80, Math.min(maxSafeScale, fitScale * stallZoom + effectiveGsBoost));
+        const centerX = activeGsFocusForCamera && Number.isFinite(activeGsFocusForCamera.visualX)
+          ? (minX + maxX) * 0.35 + activeGsFocusForCamera.visualX * 0.3
+          : (minX + maxX) / 2;
+        const panPct = Math.max(-10, Math.min(10, (50 - centerX) * 0.45));
+        const originX = activeGsFocusForCamera && Number.isFinite(activeGsFocusForCamera.visualX)
+          ? Math.max(20, Math.min(80, activeGsFocusForCamera.visualX))
+          : 50;
+        arenaStage.style.transformOrigin = `${originX.toFixed(1)}% 64%`;
+        arenaStage.style.transform = `translate3d(${panPct.toFixed(2)}%, 0, 0) scale(${dynamicScale.toFixed(3)})`;
+      } else {        arenaStage.style.transformOrigin = '50% 62%';
+        arenaStage.style.transform = `scale(${stallZoom.toFixed(3)})`;
+      }
+    }
+  }  const timerEl = document.getElementById('battle-timer');
   if (timerEl) {
-    const mins = String(Math.floor(battle.timeRemaining / 60)).padStart(2, '0');
-    const secs = String(Math.ceil(battle.timeRemaining % 60) % 60).padStart(2, '0');
+    const totalElapsedSec = Math.max(0, Math.floor(Number(battle.elapsedSec ?? battle.timeRemaining) || 0));
+    const mins = String(Math.floor(totalElapsedSec / 60)).padStart(2, '0');
+    const secs = String(totalElapsedSec % 60).padStart(2, '0');
     timerEl.textContent = `${mins}:${secs}`;
   }
 
   const fxLayer = document.getElementById('fx-layer');
   if (fxLayer) {
+    let customUbFxLayer = document.getElementById('ub-custom-fx-layer');
+    if (!customUbFxLayer && fxLayer.parentElement) {
+      customUbFxLayer = document.createElement('div');
+      customUbFxLayer.id = 'ub-custom-fx-layer';
+      customUbFxLayer.className = 'absolute inset-0 pointer-events-none overflow-visible z-[26]';
+      fxLayer.parentElement.insertBefore(customUbFxLayer, fxLayer.nextSibling);
+    }
+
     fxLayer.innerHTML = battle.fxList
       .map((fx) => {
         const p = Math.min(1, fx.age / fx.duration);
@@ -296,10 +400,151 @@ function renderArena() {
       el.style.transform = `translate(-50%, -50%) scale(${sc})`;
       el.style.opacity = el.getAttribute('data-fx-opacity') || '1';
     });
+
+    if (customUbFxLayer) {
+      let desiredUbKey = '';
+      let desiredUbHtml = '';
+
+      const inCustomUbDim = Boolean(
+        battle.cutscene &&
+          (battle.cutscene.remaining || 0) <= 0 &&
+          (battle.cutscene.dimensionRemaining || 0) > 0 &&
+          battle.cutscene.strikeStarted
+      );
+
+      if (inCustomUbDim) {
+        const caster = battle.units.find((x) => x.uid === battle.cutscene.casterUid);
+        const target =
+          battle.units.find((x) => Array.isArray(battle.cutscene.affectedUids) && battle.cutscene.affectedUids.includes(x.uid) && x.alive) ||
+          battle.units.find((x) => x.alive && !x.enteringBattle && x.side !== caster?.side) ||
+          caster;
+        const tx = Number.isFinite(target?.visualX) ? target.visualX : 72;
+        const cx = Number.isFinite(caster?.visualX) ? caster.visualX : 28;
+        const isEnemyCaster = caster?.side === 'enemy';
+        const styleKey = battle.cutscene.customMagicUbStyle;
+
+        if (styleKey === 'hydro_beam') {
+          const pulseNum = Math.max(1, battle.cutscene.volleyPulse || 1);
+          const leftPct = Math.max(8, Math.min(86, Math.min(cx, tx) + 3));
+          const widthPct = Math.max(16, Math.min(82, Math.abs(tx - cx) + 10));
+          const pumpX = Math.max(12, Math.min(84, cx + (isEnemyCaster ? -6 : 6)));
+          const splashX = Math.max(18, Math.min(92, tx + ((pulseNum % 3) - 1) * 3));
+          const jetOrigin = isEnemyCaster ? 'transform-origin:right center;' : 'transform-origin:left center;';
+          desiredUbKey = `hydro_${battle.cutscene.casterUid}_${pulseNum}`;
+          desiredUbHtml = `<div class="ub-cosmo-pump-fx" data-cosmo-pulse="${pulseNum}"><div class="ub-cosmo-pump-source" style="left:${pumpX.toFixed(1)}%;"></div><div class="ub-cosmo-stream-jet" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;${jetOrigin}"></div><div class="ub-cosmo-splash-ring" style="left:${splashX.toFixed(1)}%;"></div></div>`;
+        } else if (styleKey === 'sky_heat') {
+          desiredUbKey = `skyheat_${battle.cutscene.casterUid}`;
+          desiredUbHtml = `<div class="ub-dim-custom-fx"><div class="ub-dim-sky-heat" style="left:${tx.toFixed(1)}%;"></div></div>`;
+        } else if (styleKey === 'meteor') {
+          const foes = battle.units.filter((x) => x.alive && !x.enteringBattle && x.side !== caster?.side);
+          const anchorEnemy = foes[0] || target;
+          const impactX = Number.isFinite(anchorEnemy?.visualX) ? anchorEnemy.visualX : tx;
+          const zoneWidthPct = Math.max(24, Math.min(56, ((battle.cutscene?.aoeRange || 400) / 1000) * 44));
+          desiredUbKey = `meteor_${battle.cutscene.casterUid}`;
+          desiredUbHtml = `<div class="ub-dim-custom-fx" style="z-index:26;"><div class="ub-orin-burn-zone" style="left:${impactX.toFixed(1)}%;width:${zoneWidthPct.toFixed(1)}%;"></div><div class="ub-dim-meteor" style="left:${impactX.toFixed(1)}%;"></div></div>`;
+        } else if (battle.cutscene.customCutsceneStyle === 'rino_arrow_rain' && (battle.cutscene.volleyPulse || 0) > 0) {
+          const pulseNum = battle.cutscene.volleyPulse || 1;
+          const foes = battle.units.filter((x) => x.alive && !x.enteringBattle && x.side !== caster?.side);
+          const centerPct = foes.length
+            ? foes.reduce((acc, f) => acc + (Number.isFinite(f.visualX) ? f.visualX : 72), 0) / foes.length
+            : tx;
+          const spanWidthPct = foes.length > 1
+            ? Math.max(26, Math.min(54, Math.abs(foes[foes.length - 1].visualX - foes[0].visualX) + 24))
+            : 32;
+          const offsets = [-18, -13, -8, -4, 0, 4, 8, 13, 18];
+          const shafts = offsets
+            .map((offset, idx) => {
+              const jitter = ((pulseNum * 3 + idx * 5) % 4) - 1.5;
+              const leftVal = Math.max(14, Math.min(94, centerPct + offset + jitter));
+              const delayMs = idx * 18;
+              return `<div class="ub-arrow-shaft" style="left:${leftVal.toFixed(1)}%;animation-delay:${delayMs}ms;"></div>`;
+            })
+            .join('');
+          const flashes = [-12, -2, 8, 16]
+            .map((offset, idx) => {
+              const leftVal = Math.max(16, Math.min(92, centerPct + offset + ((pulseNum + idx) % 2 === 0 ? 2 : -2)));
+              const delayMs = 95 + idx * 28;
+              return `<div class="ub-arrow-impact-flash" style="left:${leftVal.toFixed(1)}%;animation-delay:${delayMs}ms;"></div>`;
+            })
+            .join('');
+          desiredUbKey = `rino_${battle.cutscene.casterUid}_${pulseNum}`;
+          desiredUbHtml = `<div class="ub-arrow-volley-rain" data-volley-pulse="${pulseNum}"><div class="ub-arrow-fire-glow" style="left:${centerPct.toFixed(1)}%;width:${spanWidthPct.toFixed(1)}%;"></div>${shafts}${flashes}</div>`;
+        } else if (battle.cutscene.customCutsceneStyle === 'lyra_piercing_arrow') {
+          const foes = battle.units.filter((x) => x.alive && !x.enteringBattle && x.side !== caster?.side);
+          const farthestX = foes.length
+            ? (isEnemyCaster
+                ? Math.min(...foes.map((f) => (Number.isFinite(f.visualX) ? f.visualX : 28)))
+                : Math.max(...foes.map((f) => (Number.isFinite(f.visualX) ? f.visualX : 72))))
+            : tx;
+          const lineStart = isEnemyCaster ? Math.max(8, Math.min(cx - 6, farthestX - 10)) : Math.max(10, Math.min(84, cx + 6));
+          const lineEnd = isEnemyCaster ? Math.min(92, Math.max(lineStart + 14, cx - 6)) : Math.max(lineStart + 14, Math.min(94, farthestX + 12));
+          const ringLeft = isEnemyCaster ? Math.max(14, cx - 10) : Math.min(86, cx + 10);
+          const beamOrigin = isEnemyCaster ? 'transform-origin:right center;' : 'transform-origin:left center;';
+          desiredUbKey = `lyra_${battle.cutscene.casterUid}_${battle.cutscene.volleyPulse || 1}`;
+          desiredUbHtml = `<div class="ub-pierce-line-fx"><div class="ub-pierce-wind-ring" style="left:${ringLeft.toFixed(1)}%;"></div><div class="ub-pierce-arrow-beam" style="left:${lineStart.toFixed(1)}%;width:${(lineEnd - lineStart).toFixed(1)}%;${beamOrigin}"></div></div>`;
+        }
+      }
+
+      if (customUbFxLayer.dataset.ubFxKey !== desiredUbKey) {
+        customUbFxLayer.dataset.ubFxKey = desiredUbKey;
+        customUbFxLayer.innerHTML = desiredUbHtml;
+      }
+    }
   }
 
   const unitsLayer = document.getElementById('arena-units-layer');
   if (!unitsLayer) return;
+
+  // Persistent ground buff/debuff zones (e.g., Neneka's Mirror Field)
+  let fieldLayer = document.getElementById('field-zones-layer');
+  if (!fieldLayer && unitsLayer.parentElement) {
+    fieldLayer = document.createElement('div');
+    fieldLayer.id = 'field-zones-layer';
+    fieldLayer.className = 'absolute inset-0 pointer-events-none z-[4] overflow-hidden';
+    unitsLayer.parentElement.insertBefore(fieldLayer, unitsLayer);
+  }
+
+  if (fieldLayer) {
+    const activeFields = Array.isArray(battle.fields) ? battle.fields.filter((f) => f.remaining > 0) : [];
+    fieldLayer.innerHTML = activeFields
+      .map((f) => {
+        const centerXPct = Math.max(8, Math.min(92, 50 + ((f.x ?? 0) / 1000) * 40));
+        const widthPct = Math.max(18, Math.min(82, ((f.range || 400) * 2 / 1000) * 40));
+        const isBurnZone = f.kind === 'burn';
+        const isPlayer = f.side === 'player';
+        const bg = isBurnZone
+          ? 'rgba(249, 115, 22, 0.24)'
+          : (isPlayer ? 'rgba(192, 132, 252, 0.24)' : 'rgba(244, 63, 94, 0.22)');
+        const border = isBurnZone
+          ? 'rgba(251, 146, 60, 0.9)'
+          : (isPlayer ? 'rgba(232, 121, 249, 0.85)' : 'rgba(251, 113, 133, 0.85)');
+        const glow = isBurnZone
+          ? 'rgba(234, 88, 12, 0.48)'
+          : (isPlayer ? 'rgba(192, 132, 252, 0.45)' : 'rgba(244, 63, 94, 0.42)');
+        const pillBg = isBurnZone
+          ? 'bg-orange-950/90 border-orange-400/75 text-orange-100'
+          : (isPlayer ? 'bg-fuchsia-950/90 border-fuchsia-400/70 text-fuchsia-100' : 'bg-rose-950/90 border-rose-400/70 text-rose-100');
+        return `
+          <div
+            class="absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center"
+            style="
+              left: ${centerXPct.toFixed(2)}%;
+              top: 68%;
+              width: ${widthPct.toFixed(2)}%;
+              height: 92px;
+              background: radial-gradient(ellipse at center, ${bg} 0%, rgba(15, 23, 42, 0.04) 75%);
+              border: 2px solid ${border};
+              box-shadow: 0 0 24px ${glow}, inset 0 0 20px ${glow};
+            "
+          >
+            <span class="absolute -bottom-5 px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow ${pillBg}">
+              ✦ ${f.label || 'Buff Zone'} • ${Math.ceil(f.remaining)}s
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+  }
 
   // Ground AoE warning telegraphs (40% opacity red circle on the target floor during windup)
   let telegraphLayer = document.getElementById('aoe-telegraph-layer');
@@ -311,21 +556,26 @@ function renderArena() {
   }
 
   if (telegraphLayer) {
-    const AOE_ALL_ACTIONS = new Set(['ub_cataclysmic_meteor', 'ub_hourglass_paradox']);
+    const AOE_ALL_ACTIONS = new Set(['ub_hourglass_paradox']);
     const AOE_NEAR_ACTIONS = new Set(['mag_aoe_burn', 'ub_aegis_cataclysm', 'ub_dawnstar_judgment']);
     const AOE_RANGE_ACTIONS = new Set([
+      'ub_cataclysmic_meteor',
       'phys_aoe_750_kill_tp',
       'ub_ninon_frontline_aoe',
       'phys_front_aoe_stun',
+      'phys_front_aoe_stun_kb',
+      'phys_front_aoe',
       'ub_monica_frontline_aoe',
       'phys_aoe_700_slow',
       'ub_tsumugi_capture_web',
+      'ub_rino_arrow_rain',
+      'ub_lyra_piercing_arrow',
     ]);
-    const AOE_FRONT_50_ACTIONS = new Set(['ub_llima_frontline_aoe']);
+    const AOE_FRONT_50_ACTIONS = new Set(['ub_llima_frontline_aoe', 'mag_front_aoe_stun']);
 
     const telegraphs = [];
     for (const caster of battle.units) {
-      if (!caster.alive || caster.enteringBattle || caster.actionPhase !== 'WINDUP' || !caster.queuedAction) continue;
+      if (!caster.alive || caster.hiddenUntilLateEntry || caster.exitedForUbRejoin || caster.enteringBattle || caster.actionPhase !== 'WINDUP' || !caster.queuedAction) continue;
 
       const qa = caster.queuedAction;
       let actionCode = qa.actionCode || qa.action || '';
@@ -427,9 +677,25 @@ function renderArena() {
     if (!activeIds.has(uid)) el.remove();
   });
 
-  for (const u of battle.units) {
-    let spriteNode = existingMap.get(u.uid);
-    if (!spriteNode) {
+  const activeGsFocusUnit = battle.units.find(
+    (unit) => unit && unit.alive && isGsEquipped(unit) && (unit.gsSkillFocusTimer || 0) > 0
+  );
+  let gsOverlayEl = unitsLayer.querySelector('[data-gs-focus-overlay="1"]');
+  if (activeGsFocusUnit) {
+    if (!gsOverlayEl) {
+      gsOverlayEl = document.createElement('div');
+      gsOverlayEl.setAttribute('data-gs-focus-overlay', '1');
+      gsOverlayEl.className = 'gs-skill-focus-overlay pointer-events-none fixed inset-0 z-10';
+      unitsLayer.prepend(gsOverlayEl);
+    }
+    const dur = Math.max(0.1, activeGsFocusUnit.gsSkillFocusDuration || 0.58);
+    const ratio = Math.max(0, Math.min(1, (activeGsFocusUnit.gsSkillFocusTimer || 0) / dur));
+    const pulseAlpha = Math.sin(ratio * Math.PI);
+    gsOverlayEl.style.opacity = (pulseAlpha * 0.85).toFixed(3);
+  } else if (gsOverlayEl) {
+    gsOverlayEl.remove();
+  }  for (const u of battle.units) {
+    let spriteNode = existingMap.get(u.uid);    if (!spriteNode) {
       spriteNode = document.createElement('div');
       spriteNode.setAttribute('data-uid', u.uid);
       spriteNode.className = 'absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer transition-opacity duration-200';
@@ -445,20 +711,64 @@ function renderArena() {
 
     const isWindup = u.alive && u.actionPhase === 'WINDUP';
     const isSelected = state.selectedUnitId === u.uid;
-    const isUbSpotlight = Boolean(
-      ubCameraActive &&
-        (battle.cutscene.casterUid === u.uid ||
-          (Array.isArray(battle.cutscene.affectedUids) && battle.cutscene.affectedUids.includes(u.uid)))
+    const inDimensionPhase = Boolean(
+      battle.cutscene &&
+        (battle.cutscene.remaining || 0) <= 0 &&
+        (battle.cutscene.dimensionRemaining || 0) > 0
     );
+    const isCutsceneCaster = Boolean(ubCameraActive && battle.cutscene?.casterUid === u.uid);
+    const isAffectedTarget = Boolean(
+      ubCameraActive &&
+        Array.isArray(battle.cutscene?.affectedUids) &&
+        battle.cutscene.affectedUids.includes(u.uid)
+    );
+    const isEnemyInDimension = Boolean(
+      inDimensionPhase &&
+        battle.cutscene?.isSupportUb &&
+        battle.cutscene?.hasDebuff &&
+        u.side !== battle.units.find((x) => x.uid === battle.cutscene?.casterUid)?.side &&
+        u.alive
+    );
+    const isUbSpotlight = Boolean(isCutsceneCaster || isAffectedTarget || isEnemyInDimension);
     const dimForUb = Boolean(ubCameraActive && !isUbSpotlight);
+
     // Grounded on the stone colosseum floor inside the full-height #arena-stage
     const yStaggerPx = (u.slotIndex - 1.5) * 16;
     const totalOffsetPx = u.lungeOffset + u.knockbackOffset;
+    const dirSign = u.side === 'player' ? 1 : -1;
 
-    spriteNode.style.left = `calc(${u.visualX.toFixed(2)}% + ${totalOffsetPx.toFixed(1)}px)`;
-    spriteNode.style.top = `calc(64% + ${yStaggerPx}px)`;
-    spriteNode.style.opacity = !u.alive ? '0.28' : dimForUb ? '0.45' : '1';
-    spriteNode.style.filter = dimForUb ? 'brightness(0.55)' : '';
+    let displayXPct = u.visualX;
+    let displayTopExpr = `calc(64% + ${yStaggerPx}px)`;
+
+    if (inDimensionPhase && battle.cutscene) {
+      const dimDur = Math.max(0.2, battle.cutscene.dimensionDuration || 2.1);
+      const dimProgress = Math.max(0, Math.min(1, 1 - (battle.cutscene.dimensionRemaining || 0) / dimDur));
+
+      if (battle.cutscene.isPhysicalDashUb && isCutsceneCaster) {
+        // Aesthetic dash across the UB range after manga cut-in, then return to position
+        const dashCurve = dimProgress < 0.65 ? Math.sin((dimProgress / 0.65) * (Math.PI / 2)) : Math.max(0, 1 - (dimProgress - 0.65) / 0.35);
+        displayXPct = Math.max(12, Math.min(88, u.visualX + dirSign * (battle.cutscene.dashRangePct || 22) * dashCurve));
+      } else if (battle.cutscene.isSupportUb) {
+        // Place caster at center of dimension stage; frame allies in front/back (and debuffed foes if present)
+        if (isCutsceneCaster) {
+          displayXPct = 50;
+        } else if (isAffectedTarget) {
+          const affList = battle.cutscene.affectedUids || [];
+          const affIdx = Math.max(0, affList.indexOf(u.uid));
+          const span = affList.length > 1 ? (affIdx / (affList.length - 1) - 0.5) * 28 : 0;
+          displayXPct = Math.max(18, Math.min(82, 50 + span));
+        } else if (isEnemyInDimension) {
+          const foes = battle.units.filter((f) => f.uid !== battle.cutscene.casterUid && f.side !== u.side && f.alive);
+          const fIdx = Math.max(0, foes.findIndex((f) => f.uid === u.uid));
+          displayXPct = Math.max(24, Math.min(86, 68 + fIdx * 8));
+        }
+      }
+    }
+
+    spriteNode.style.left = `calc(${displayXPct.toFixed(2)}% + ${totalOffsetPx.toFixed(1)}px)`;
+    spriteNode.style.top = displayTopExpr;
+    spriteNode.style.opacity = !u.alive ? '0.28' : dimForUb ? '0' : '1';
+    spriteNode.style.filter = dimForUb ? 'brightness(0.45)' : '';
     spriteNode.style.zIndex = isUbSpotlight ? '28' : isWindup ? '24' : isSelected ? '20' : '12';
 
     const usesRig = typeof hasCharacterRig === 'function' && hasCharacterRig(u.templateId);
@@ -478,7 +788,6 @@ function renderArena() {
       ? 'anim-walk'
       : 'anim-idle';
 
-    const dirSign = u.side === 'player' ? 1 : -1;
     const koRotDeg = -28 * dirSign;
     const spriteStyleVars = `--windup-x:${-7 * dirSign}px; --windup-rot:${-9 * dirSign}deg; --strike-x:${16 * dirSign}px; --strike-rot:${12 * dirSign}deg; --recoil-x:${-10 * dirSign}px; --recoil-rot:${-8 * dirSign}deg; --kb-x:${-15 * dirSign}px; --kb-rot:${-12 * dirSign}deg; --ko-rot:${koRotDeg}deg;`;
 
@@ -497,13 +806,31 @@ function renderArena() {
 
     const statusIconsHtml = u.alive ? renderStatusIconsHtml(u.buffs, u.debuffs) : '';
 
+    const hasGsStance = Boolean(u.alive && u.gsEquipped);
+    const gsFocusRemaining = hasGsStance ? Math.max(0, u.gsSkillFocusTimer || 0) : 0;
+    const gsFocusDur = Math.max(0.1, u.gsSkillFocusDuration || 0.58);
+    const gsFocusRatio = hasGsStance ? Math.max(0, Math.min(1, gsFocusRemaining / gsFocusDur)) : 0;
+    const gsZoomCurve = gsFocusRatio > 0 ? Math.sin(gsFocusRatio * Math.PI) : 0;
+    const gsZoomScale = gsZoomCurve > 0 ? (1 + gsZoomCurve * 0.18).toFixed(3) : '1';
+    const gsZoomStyle = gsZoomCurve > 0
+      ? `transform: scale(${gsZoomScale}); transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);`
+      : `transform: scale(1); transition: transform 180ms ease-out;`;
+    if (gsZoomCurve > 0) {
+      spriteNode.style.zIndex = '27';
+    }
+    const gsBadgeHtml = hasGsStance
+      ? `<div class="gs-stance-pill mb-0.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-amber-100 shadow-lg pointer-events-none">⚔️ GS STANCE</div>`
+      : '';
+
     // Borderless close-up chibi character sprite grounded on the stone arena floor
     spriteNode.innerHTML = `
       <div class="chibi-closeup-sprite relative flex flex-col items-center justify-center ${
+        hasGsStance ? 'gs-equipped-aura' : ''
+      } ${gsZoomCurve > 0 ? 'gs-skill-zoom-active' : ''} ${
         isUbSpotlight ? 'scale-115 drop-shadow-[0_0_22px_rgba(253,224,71,0.95)]' : ''
       } ${isWindup ? 'unit-windup-glow' : ''} ${
         isSelected ? 'drop-shadow-[0_0_10px_rgba(255,255,255,0.85)]' : ''
-      }" data-sprite-vars="${spriteStyleVars}">
+      }" style="${gsZoomStyle}" data-sprite-vars="${spriteStyleVars}">        ${gsBadgeHtml}
         ${statusIconsHtml}
         <div class="${animClass}" data-sprite-vars="${spriteStyleVars}">
           ${renderCharacterSpriteSVG(u, battle.ended && u.alive)}
@@ -541,8 +868,153 @@ function renderArena() {
 
   renderWindupSpeechBubbles();
 
-  unitsLayer.querySelectorAll('[data-sprite-vars]').forEach((el) => {
-    const rawVars = el.getAttribute('data-sprite-vars') || '';
+  document.getElementById('live-battle-mini-stats')?.remove();
+
+  if (typeof window.__tftCombatHudOpen !== 'boolean') {
+    window.__tftCombatHudOpen = true;
+  }
+  if (!['dealt', 'taken', 'heals'].includes(window.__tftCombatHudTab)) {
+    window.__tftCombatHudTab = 'dealt';
+  }
+
+  let hudRoot = document.getElementById('tft-combat-stats-hud');
+  if (!hudRoot && document.body) {
+    hudRoot = document.createElement('div');
+    hudRoot.id = 'tft-combat-stats-hud';
+    hudRoot.className = 'fixed top-1/2 -translate-y-1/2 right-2 sm:right-3 z-[90] pointer-events-auto flex items-center select-none';
+    hudRoot.style.transform = 'translateY(-50%)';
+    const handleHudActivate = (ev) => {
+      const toggleBtn = ev.target.closest('[data-tft-toggle]');
+      if (toggleBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        window.__tftCombatHudOpen = !window.__tftCombatHudOpen;
+        renderArena();
+        return;
+      }
+      const tabBtn = ev.target.closest('[data-tft-tab]');
+      if (tabBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const nextTab = tabBtn.getAttribute('data-tft-tab');
+        if (nextTab && ['dealt', 'taken', 'heals'].includes(nextTab)) {
+          window.__tftCombatHudTab = nextTab;
+          renderArena();
+        }
+      }
+    };
+    hudRoot.addEventListener('pointerdown', handleHudActivate);
+    hudRoot.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-tft-toggle], [data-tft-tab]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    });
+    document.body.appendChild(hudRoot);
+  }
+
+  if (hudRoot) {
+
+    const activeTab = window.__tftCombatHudTab;
+    const isOpen = window.__tftCombatHudOpen;
+
+    const metricConfig = {
+      dealt: {
+        label: 'Dealt',
+        barClass: 'bg-gradient-to-r from-amber-400 to-rose-500',
+        valClass: 'text-rose-600',
+        getVal: (u) => Number(u?.statsTracked?.damageDealt || 0),
+      },
+      taken: {
+        label: 'Taken',
+        barClass: 'bg-gradient-to-r from-sky-400 to-indigo-500',
+        valClass: 'text-amber-700',
+        getVal: (u) => Number(u?.statsTracked?.damageTaken || 0),
+      },
+      heals: {
+        label: 'Heals',
+        barClass: 'bg-gradient-to-r from-emerald-500 to-teal-400',
+        valClass: 'text-emerald-700',
+        getVal: (u) => Number(u?.statsTracked?.healingDone || 0),
+      },
+    };
+
+    const curCfg = metricConfig[activeTab] || metricConfig.dealt;
+    const allUnits = Array.isArray(battle.units) ? battle.units.filter((u) => u && !u.isSummon) : [];
+    const sortedUnits = [...allUnits].sort((a, b) => curCfg.getVal(b) - curCfg.getVal(a));
+    const maxVal = Math.max(1, ...sortedUnits.map((u) => curCfg.getVal(u)));
+
+    const fmtNum = (n) => {
+      const v = Math.round(Number(n) || 0);
+      if (Math.abs(v) >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
+      if (Math.abs(v) >= 10000) return `${(v / 1000).toFixed(1)}k`;
+      return v.toLocaleString();
+    };
+
+    const rowsHtml = sortedUnits
+      .map((u) => {
+        const val = curCfg.getVal(u);
+        const pct = Math.max(0, Math.min(100, (val / maxVal) * 100));
+        const sideDot = u.side === 'player' ? 'border-sky-500' : 'border-rose-500';
+        return `
+          <div class="flex items-center gap-2 py-1 px-1.5 rounded-lg bg-slate-50 border border-slate-200 ${!u.alive ? 'opacity-50' : ''}">
+            <div class="w-8 h-8 rounded-lg overflow-hidden border ${sideDot} bg-white shrink-0 flex items-center justify-center">
+              <div class="scale-[0.42] origin-center pointer-events-none">
+                ${renderCharacterHeadSprite(u)}
+              </div>
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-1 text-[10px] leading-tight mb-0.5">
+                <span class="font-bold text-slate-800 truncate">${u.name}</span>
+                <span class="font-extrabold tabular-nums ${curCfg.valClass}">${fmtNum(val)}</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-slate-200 border border-slate-300 overflow-hidden">
+                <div class="h-full ${curCfg.barClass} transition-all duration-150" style="width: ${pct.toFixed(1)}%"></div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    hudRoot.innerHTML = `
+      <div class="flex items-start gap-1 pointer-events-auto">
+        <button
+          type="button"
+          data-tft-toggle="1"
+          title="${isOpen ? 'Hide Combat Stats' : 'Show Combat Stats'}"
+          class="px-2 py-2 rounded-l-xl bg-white hover:bg-slate-100 border border-r-0 border-slate-300 text-slate-900 text-[10px] font-extrabold tracking-wide shadow-lg cursor-pointer flex flex-col items-center gap-1 pointer-events-auto"
+        >
+          <span>${isOpen ? '›' : '‹'}</span>
+          <span class="[writing-mode:vertical-rl] rotate-180 uppercase tracking-wider">Stats</span>
+        </button>
+        ${
+          isOpen
+            ? `
+          <div class="w-44 sm:w-52 rounded-r-xl rounded-bl-xl bg-white text-slate-900 border border-slate-300 p-2 shadow-2xl pointer-events-auto">
+            <div class="grid grid-cols-3 gap-1 mb-1.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button type="button" data-tft-tab="dealt" class="py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition pointer-events-auto ${
+                activeTab === 'dealt' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }">Dealt</button>
+              <button type="button" data-tft-tab="taken" class="py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition pointer-events-auto ${
+                activeTab === 'taken' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }">Taken</button>
+              <button type="button" data-tft-tab="heals" class="py-1 rounded-md text-[10px] font-extrabold cursor-pointer transition pointer-events-auto ${
+                activeTab === 'heals' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }">Heals</button>
+            </div>
+            <div class="flex flex-col gap-1 max-h-64 overflow-y-auto pr-0.5">
+              ${rowsHtml || `<div class="text-[10px] text-slate-500 text-center py-3">No combat data yet</div>`}
+            </div>
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  unitsLayer.querySelectorAll('[data-sprite-vars]').forEach((el) => {    const rawVars = el.getAttribute('data-sprite-vars') || '';
     rawVars.split(';').forEach((pair) => {
       const idx = pair.indexOf(':');
       if (idx > 0) {
@@ -558,7 +1030,7 @@ function renderArena() {
 function renderUbDeck() {
   const deck = document.getElementById('ub-deck');
   if (!deck) return;
-  const playerUnits = battle.units.filter((u) => u.side === 'player');
+  const playerUnits = battle.units.filter((u) => u.side === 'player' && !u.isSummon);
 
   deck.innerHTML = playerUnits
     .map((u, idx) => {
@@ -579,7 +1051,13 @@ function renderUbDeck() {
       }`;
       const tpPct = Math.max(0, Math.min(100, (u.tp / MAX_TP) * 100));
       const actPct = getUnifiedActionBarPct(u);
-      const ready = u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
+      const gsActive = Boolean(u.alive && u.gsEquipped);
+      const ready = Boolean(u.ub) && !gsActive && u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
+      const tpBarClass = gsActive
+        ? 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300 animate-pulse'
+        : ready
+        ? 'bg-amber-300'
+        : 'bg-sky-400';
       const phaseColor =
         u.actionPhase === 'WINDUP'
           ? 'bg-sky-300'
@@ -589,12 +1067,15 @@ function renderUbDeck() {
 
       return `
         <div class="flex flex-col items-center gap-1.5 shrink-0">
-          <button data-ub-uid="${u.uid}" title="[${idx + 1}] ${u.name} — ${u.ub.name}" class="pcrd-portrait-card ${
-            ready ? 'ub-ready cursor-pointer' : 'cursor-pointer'
+          <button data-ub-uid="${u.uid}" title="[${idx + 1}] ${u.name} — ${
+            gsActive ? 'Great Sword Equipped (Draining TP)' : u.ub?.name || 'UB Disabled'
+          }" class="pcrd-portrait-card ${
+            gsActive ? 'gs-portrait-active ring-2 ring-orange-400 border-orange-400' : ready ? 'ub-ready cursor-pointer' : 'cursor-pointer'
           } ${!u.alive ? 'opacity-35 grayscale' : ''} relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex items-center justify-center transition">
             <div class="pcrd-head-portrait">
               ${renderCharacterHeadSprite(u)}
             </div>
+            ${gsActive ? `<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-gradient-to-r from-red-600 to-amber-500 text-white font-black text-[9px] shadow">GS</span>` : ''}
             ${ready ? `<span class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 font-extrabold text-[9px] shadow">UB</span>` : ''}
           </button>          <!-- HP Bar + Color-Coded Shield Segments (Gray: Universal, Purple: Magic, Maroon: Physical) -->
           <div title="${hpTooltip}" class="w-20 sm:w-24 h-2.5 rounded-full bg-slate-900/95 border border-slate-700 overflow-hidden p-[1px] flex items-center">
@@ -605,7 +1086,7 @@ function renderUbDeck() {
           </div>
           <!-- TP Bar -->
           <div class="w-20 sm:w-24 h-2.5 rounded-full bg-slate-900/95 border border-slate-700 overflow-hidden p-[1px]">
-            <div class="h-full rounded-full ${ready ? 'bg-amber-300' : 'bg-sky-400'} transition-all duration-100" data-ub-tp="${tpPct.toFixed(1)}%"></div>
+            <div class="h-full rounded-full ${tpBarClass} transition-all duration-100" data-ub-tp="${tpPct.toFixed(1)}%"></div>
           </div>
           <!-- Single Segmented Action Bar (Idle / Windup / Follow) -->
           <div class="action-track-segmented w-20 sm:w-24 h-1.5 rounded-full overflow-hidden">
@@ -652,7 +1133,7 @@ function renderUbDeck() {
       return;
     }
 
-    const enemyUnits = battle.units.filter((u) => u.side === 'enemy');
+    const enemyUnits = battle.units.filter((u) => u.side === 'enemy' && !u.isSummon);
     enemyDeck.innerHTML = enemyUnits
       .map((u) => {
         const curHp = Math.max(0, u.hp);
@@ -672,7 +1153,7 @@ function renderUbDeck() {
         }`;
         const tpPct = Math.max(0, Math.min(100, (u.tp / MAX_TP) * 100));
         const actPct = getUnifiedActionBarPct(u);
-        const ready = u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
+        const ready = Boolean(u.ub) && u.alive && u.tp >= MAX_TP && battle.running && !battle.ended;
         const phaseColor =
           u.actionPhase === 'WINDUP'
             ? 'bg-sky-300'
@@ -682,7 +1163,7 @@ function renderUbDeck() {
 
         return `
           <div class="flex flex-col items-center gap-1 shrink-0">
-            <button data-enemy-profile-uid="${u.uid}" title="${u.name} (AI) — ${u.ub.name}" class="pcrd-portrait-card border-rose-400/75 ${
+            <button data-enemy-profile-uid="${u.uid}" title="${u.name} (AI) — ${u.ub?.name || 'UB Disabled'}" class="pcrd-portrait-card border-rose-400/75 ${
               ready ? 'ub-ready' : ''
             } ${!u.alive ? 'opacity-35 grayscale' : ''} relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden flex items-center justify-center transition cursor-pointer">
               <div class="pcrd-head-portrait -scale-x-100">
@@ -743,10 +1224,16 @@ function renderUnitInspector() {
           ${renderCharacterSpriteSVG(unit, false)}
         </div>
         <div>
-          <div class="font-display text-sm font-extrabold text-white">${unit.name}</div>
+          <div class="font-display text-sm font-extrabold text-white flex items-center gap-1.5">
+            <span>${unit.name}</span>
+            ${
+              unit.gsEquipped
+                ? `<span class="px-1.5 py-0.5 rounded bg-orange-500/25 border border-orange-400 text-amber-200 text-[9px] font-black uppercase">⚔️ GS Equipped</span>`
+                : ''
+            }
+          </div>
           <div class="text-[11px] text-slate-400">${unit.title} • <span class="text-amber-300 uppercase">${unit.positionZone}</span></div>
-        </div>
-      </div>
+        </div>      </div>
       <div class="text-right font-mono-num text-[11px]">
         <div class="text-emerald-300 font-bold">${Math.ceil(unit.hp)} / ${unit.maxHp} HP</div>
         ${
@@ -791,7 +1278,6 @@ function computeCharacterPower(c) {
     (s.maxHp || 0) * 0.1 +
     ((s.patk || 0) + (s.matk || 0)) +
     ((s.pdef || 0) + (s.mdef || 0)) * 4.5 +
-    ((s.pcrit || 0) + (s.mcrit || 0)) * 0.5 +
     (s.waveHpRecovery || 0) * 0.1 +
     (s.waveTpRecovery || 0) * 0.3 +
     (s.dodge || 0) * 6 +
@@ -917,6 +1403,8 @@ const STATUS_ICON_META = {
   haste: { icon: '⚡', label: 'Haste', isDebuff: false },
   healUp: { icon: '💚', label: 'Heal Up', isDebuff: false },
   critUp: { icon: '🎯', label: 'Crit Up', isDebuff: false },
+  tpGainUp: { icon: '🔋', label: 'TP Gain Up', isDebuff: false },
+  physImmune: { icon: '✨', label: 'Phys Immune', isDebuff: false },
   taunt: { icon: '💢', label: 'Taunt', isDebuff: false },
   stun: { icon: '💫', label: 'Stun', isDebuff: true },
   knockback: { icon: '💥', label: 'Knockback', isDebuff: true },
@@ -931,9 +1419,13 @@ const STATUS_ICON_META = {
   windShear: { icon: '🌪️', label: 'Wind Shear', isDebuff: true },
   blind: { icon: '👁️', label: 'Blind', isDebuff: true },
   miss: { icon: '❌', label: 'Miss', isDebuff: true },
-};
-
-function renderStatusIconsHtml(buffs = [], debuffs = []) {
+  charm: { icon: '💘', label: 'Charm', isDebuff: true },
+  tpGainDown: { icon: '🪫', label: 'TP Gain Down', isDebuff: true },
+  atkDown: { icon: '📉', label: 'ATK Down', isDebuff: true },
+  lyraMark: { icon: '🏹', label: 'Wind Mark', isDebuff: true },
+  curseBloom: { icon: '🥀', label: 'Curse Bloom', isDebuff: true },
+  weakness: { icon: '⛓️', label: 'Weakness', isDebuff: true },
+};function renderStatusIconsHtml(buffs = [], debuffs = []) {
   const merged = new Map();
   const collect = (list, fallbackDebuff) => {
     for (const item of list || []) {
@@ -941,9 +1433,25 @@ function renderStatusIconsHtml(buffs = [], debuffs = []) {
       const rem = typeof item.remaining === 'number' ? item.remaining : 999;
       if (rem <= 0) continue;
       const key = `${fallbackDebuff ? 'd' : 'b'}:${item.type}`;
+      const addStacks = Math.max(1, Math.round(Number(item.stacks) || 1));
       const existing = merged.get(key);
-      if (!existing || rem > existing.remaining) {
-        merged.set(key, { type: item.type, remaining: rem, fallbackDebuff });
+      if (!existing) {
+        merged.set(key, {
+          type: item.type,
+          remaining: rem,
+          stacks: typeof item.stacks === 'number' ? addStacks : 1,
+          hasExplicitStacks: typeof item.stacks === 'number',
+          nonRemovable: Boolean(item.nonRemovable),
+          fallbackDebuff,
+        });
+      } else {
+        existing.stacks = existing.hasExplicitStacks
+          ? Math.max(existing.stacks, addStacks)
+          : existing.stacks + 1;
+        existing.nonRemovable = existing.nonRemovable || Boolean(item.nonRemovable);
+        if (rem > existing.remaining) {
+          existing.remaining = rem;
+        }
       }
     }
   };
@@ -958,41 +1466,49 @@ function renderStatusIconsHtml(buffs = [], debuffs = []) {
       label: entry.type,
       isDebuff: entry.fallbackDebuff,
     };
-    const isExpiring = entry.remaining <= 3 && entry.remaining < 100;
+    const isExpiring = entry.remaining <= 3 && entry.remaining < 100 && !entry.nonRemovable;
     // Logarithmic blink speed: slows near 3s (~0.65s cycle) and accelerates rapidly as remaining -> 0 (~0.10s)
     const blinkDur = isExpiring
       ? Math.max(0.1, 0.1 + 0.55 * (Math.log(1 + Math.max(0, entry.remaining)) / Math.log(4)))
       : 0;
     const styleAttr = isExpiring ? `style="animation-duration:${blinkDur.toFixed(3)}s;"` : '';
+    const stackCount = Math.max(1, Math.round(entry.stacks || 1));
+    const stackBadgeHtml =
+      stackCount > 1
+        ? `<span class="debuff-stack-counter">${stackCount}</span>`
+        : '';
+    const durLabel = entry.remaining >= 100 ? 'Permanent' : `${entry.remaining.toFixed(1)}s`;
+    const stackTitle = stackCount > 1 ? ` • ${stackCount} stacks` : '';
     badges.push(
       `<span class="status-icon-badge ${meta.isDebuff ? 'is-debuff' : 'is-buff'} ${
         isExpiring ? 'is-expiring' : ''
-      }" ${styleAttr} title="${meta.label} (${entry.remaining >= 100 ? 'Passive' : `${entry.remaining.toFixed(1)}s`})">${meta.icon}</span>`
+      }" ${styleAttr} title="${meta.label}${stackTitle} (${durLabel})">${meta.icon}${stackBadgeHtml}</span>`
     );
   }
   return `<div class="unit-status-icons">${badges.join('')}</div>`;
 }
-
 const CHARACTER_CLASS_MAP = {
   bram_ironclad: 'General Tank',
   garrick_stoneguard: 'Physical Tank',
+  kuki_shinomiya: 'Tank Succubus',
   llima: 'Vanguard Tank',
-  nozomi: 'Taunt Tank',
-  kaelen_ashblade: 'Frontline Bruiser',
+  nozomi: 'Taunt Tank',  kaelen_ashblade: 'Frontline Bruiser',
   seraphina_dawnblade: 'Valkyrie Bruiser',
+  christina_kimura: 'Vanguard Striker',
   tamaki: 'Mage-Killer Assassin',
   tsumugi: 'Disruptor / Puller',
   vespera_nightstep: 'Assassin',
   zephyr_shadowstep: 'Assassin',
   ninon: 'AoE Cleaver',
   monica: 'Haste Sub-DPS',
-  sylas_sunweaver: 'Paladin Support',
+  muimi: 'Greatsword User',  sylas_sunweaver: 'Paladin Support',
   aurelia_starcaller: 'Shield Support',
   yukari: 'Magic-Ward Support',
   mirella_hexthread: 'Chrono Support',
   corvus_voidweaver: 'Debuff Mage',
+  lowan: 'Jammer',
   orin_pyrecaster: 'AoE Burn Mage',
-  ignis_emberheart: 'AoE Burn Mage',
+  plume: 'Stripper / Debuff',  ignis_emberheart: 'AoE Burn Mage',
   kyouka: 'Single-Target Mage',
   lyra_windpiercer: 'Marksman',
   sylvia_frostbow: 'Marksman',
@@ -1074,15 +1590,10 @@ function buildStrategyTeam(strategy = 'balanced') {
     return chosen;
   };
 
-  const tanks = ['bram_ironclad', 'garrick_stoneguard', 'llima', 'nozomi'];
-  const bruisers = ['kaelen_ashblade', 'seraphina_dawnblade', 'tsumugi', 'ninon'];
-  const assassins = ['vespera_nightstep', 'zephyr_shadowstep', 'tamaki'];
-  const physDps = ['lyra_windpiercer', 'sylvia_frostbow', 'ninon', 'kaelen_ashblade', 'seraphina_dawnblade', 'monica'];
-  const mages = ['orin_pyrecaster', 'ignis_emberheart', 'kyouka', 'corvus_voidweaver'];
-  const supports = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller', 'mirella_hexthread', 'monica'];
-  const healers = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller'];
-  const allIds = CHARACTER_TEMPLATES.map((c) => c.id);
-
+  const tanks = ['bram_ironclad', 'garrick_stoneguard', 'kuki_shinomiya', 'llima', 'nozomi'];  const bruisers = ['kaelen_ashblade', 'seraphina_dawnblade', 'tsumugi', 'ninon', 'christina_kimura', 'muimi'];  const assassins = ['vespera_nightstep', 'zephyr_shadowstep', 'tamaki'];
+  const physDps = ['lyra_windpiercer', 'sylvia_frostbow', 'ninon', 'kaelen_ashblade', 'seraphina_dawnblade', 'serena', 'monica', 'christina_kimura', 'rino_ikeda', 'inori_sakamoto'];
+  const mages = ['orin_pyrecaster', 'ignis_emberheart', 'kyouka', 'corvus_voidweaver', 'lowan', 'plume'];
+  const supports = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller', 'mirella_hexthread', 'monica', 'serena', 'lowan', 'plume'];  const healers = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller'];  const allIds = CHARACTER_TEMPLATES.map((c) => c.id);
   const used = new Set();
   const team = [];
 
@@ -1134,21 +1645,35 @@ const skillPreviewState = {
 function openCharacterViewer(initialIndex = null) {
   const modal = document.getElementById('character-viewer-modal');
   if (!modal) return;
+  const params = new URLSearchParams(window.location.search);
+  const queryId = params.get('id');
+  const queryIdx = queryId ? CHARACTER_TEMPLATES.findIndex((t) => t.id === queryId) : -1;
+
   if (typeof initialIndex === 'number' && initialIndex >= 0 && initialIndex < CHARACTER_TEMPLATES.length) {
     characterViewerState.index = initialIndex;
+    characterViewerState.mode = 'detail';
+  } else if (queryIdx >= 0) {
+    characterViewerState.index = queryIdx;
+    characterViewerState.mode = 'detail';
+  } else if (window.__INITIAL_PAGE__ === 'viewer') {
     characterViewerState.mode = 'detail';
   } else {
     characterViewerState.mode = 'grid';
   }
   modal.classList.remove('hidden');
+  if (typeof playCharacterBgm === 'function') {
+    playCharacterBgm();
+  }
   renderCharacterViewer();
 }
 
 function closeCharacterViewer() {
   closeSkillPreview();
   document.getElementById('character-viewer-modal')?.classList.add('hidden');
+  if (typeof syncBgmForPage === 'function' && typeof state !== 'undefined') {
+    syncBgmForPage(state.page, { newBattle: false });
+  }
 }
-
 function stepCharacterViewer(delta) {
   const total = CHARACTER_TEMPLATES.length;
   if (!total) return;
@@ -1201,7 +1726,7 @@ function classifySkillPreview(character, skillKey) {
     };
   }
 
-  const selfActions = new Set(['buff_self_def_shield', 'buff_self_matk']);
+  const selfActions = new Set(['buff_self_def_shield', 'buff_self_matk', 'buff_self_patk_tpgain', 'buff_self_patk_crit_haste']);
   const allyAoeActions = new Set([
     'ub_sanctuary_dew',
     'ub_magic_barrier_all',
@@ -1226,6 +1751,7 @@ function classifySkillPreview(character, skillKey) {
     'ub_llima_frontline_aoe',
     'ub_monica_frontline_aoe',
     'ub_tsumugi_capture_web',
+    'ub_lyra_piercing_arrow',
     'phys_aoe_750_kill_tp',
     'phys_aoe_700_slow',
     'phys_front_aoe_stun',
@@ -1261,7 +1787,7 @@ function classifySkillPreview(character, skillKey) {
       ? 'knockback'
       : null;
 
-  const mult = skillObj?.mult || (isUb ? 2.4 : 1.35);
+  const mult = skillObj?.mult ?? (isUb ? 2.4 : 1.35);
   const estVal = Math.round(baseAtk * mult * 0.42);
 
   let popupText = `${estVal.toLocaleString()}`;
@@ -1271,30 +1797,35 @@ function classifySkillPreview(character, skillKey) {
   let fxColor = isMagic ? '#c084fc' : '#f43f5e';
 
   if (scenario === 'self') {
-    fxColor = '#38bdf8';
-    popupText = action === 'buff_self_matk' ? '+38% MATK' : '+DEF & SHIELD';
-    popupClass = 'pcrd-num-shield font-mono-num text-lg sm:text-xl';
+    fxColor = action === 'buff_self_patk_tpgain' ? '#f59e0b' : '#38bdf8';
+    popupText =
+      action === 'buff_self_matk'
+        ? `+${Math.round((skillObj?.matkPct ?? 0.38) * 100)}% MATK`
+        : action === 'buff_self_patk_tpgain'
+        ? `+${Math.round((skillObj?.patkPct ?? 0.32) * 100)}% PATK & +TP GAIN`
+        : `+${Math.round((skillObj?.defPct ?? 0.35) * 100)}% DEF & SHIELD`;
+    popupClass = action === 'buff_self_patk_tpgain' ? 'pcrd-num-tp font-mono-num text-lg sm:text-xl' : 'pcrd-num-shield font-mono-num text-lg sm:text-xl';
   } else if (scenario === 'ally_single' || scenario === 'ally_aoe') {
     fxColor = action.includes('barrier') || action.includes('shield') ? '#a855f7' : '#4ade80';
     if (action === 'buff_ally_tp') {
-      popupText = `+${skillObj?.tpGrant || 260} TP`;
+      popupText = `+${skillObj?.tpGrant ?? 260} TP`;
       popupClass = 'pcrd-num-tp font-mono-num text-lg sm:text-xl';
     } else if (action === 'buff_ally_haste_tp' || action === 'buff_all_allies_atk_haste' || action === 'ub_hourglass_paradox') {
       popupText = '+HASTE / +ATK';
       popupClass = 'pcrd-num-tp font-mono-num text-lg sm:text-xl';
     } else if (action === 'ub_magic_barrier_all') {
-      popupText = `+${Math.round(baseAtk * 0.9).toLocaleString()} M.WARD`;
+      popupText = `+${Math.round(baseAtk * (skillObj?.shieldMult ?? 1.5)).toLocaleString()} M.WARD`;
       popupClass = 'pcrd-num-shield font-mono-num text-lg sm:text-xl';
     } else if (action === 'ub_nozomi_idol_stage') {
-      popupText = '+28% PATK & TAUNT';
+      popupText = `+${Math.round((skillObj?.patkPct ?? 0.28) * 100)}% PATK & TAUNT`;
       popupClass = 'pcrd-num-tp font-mono-num text-lg sm:text-xl';
     } else {
-      popupText = `+${Math.round(baseAtk * (skillObj?.healMult || 1.4) * 0.55).toLocaleString()}`;
+      popupText = `+${Math.round(baseAtk * (skillObj?.healMult ?? 1.4) * 0.55).toLocaleString()}`;
       popupClass = 'pcrd-num-heal font-mono-num text-2xl sm:text-3xl';
     }
   } else if (action === 'steal_tp_highest_matk') {
     fxColor = '#a855f7';
-    popupText = `-${skillObj?.tpSteal || 260} TP`;
+    popupText = `-${skillObj?.tpSteal ?? 260} TP`;
     popupClass = 'pcrd-num-tp font-mono-num text-lg sm:text-xl';
   }
 
@@ -1303,32 +1834,42 @@ function classifySkillPreview(character, skillKey) {
   const selfBuffs = [];
 
   if (action === 'buff_self_def_shield' || action === 'ub_llima_frontline_aoe') {
-    selfBuffs.push({ type: 'defUp', remaining: 5 });
+    selfBuffs.push({ type: 'defUp', remaining: skillObj?.durationSec ?? skillObj?.defDurationSec ?? 5 });
   }
   if (action === 'llima_opening_rush') {
-    selfBuffs.push({ type: 'pdefUp', remaining: 5 });
+    selfBuffs.push({ type: 'pdefUp', remaining: skillObj?.durationSec ?? 5 });
   }
   if (action === 'buff_self_matk') {
-    selfBuffs.push({ type: 'matkUp', remaining: 5 });
+    selfBuffs.push({ type: 'matkUp', remaining: skillObj?.durationSec ?? 5 });
+  }
+  if (action === 'buff_self_patk_tpgain') {
+    const dur = skillObj?.durationSec ?? 15;
+    selfBuffs.push({ type: 'patkUp', remaining: dur }, { type: 'tpGainUp', remaining: dur });
+  }
+  if (action === 'ub_christina_number_avalon') {
+    selfBuffs.push({ type: 'physImmune', remaining: skillObj?.immuneSec ?? 4 });
   }
   if (action === 'ub_aegis_cataclysm') {
-    selfBuffs.push({ type: 'taunt', remaining: 4.5 });
+    selfBuffs.push({ type: 'taunt', remaining: skillObj?.tauntDuration ?? 4.5 });
   }
   if (action === 'ub_nozomi_idol_stage') {
-    selfBuffs.push({ type: 'defUp', remaining: 6 }, { type: 'taunt', remaining: 6 });
-    targetBuffs.push({ type: 'patkUp', remaining: 6 });
+    const tauntDur = skillObj?.tauntDuration ?? 6;
+    const buffDur = skillObj?.buffDurationSec ?? 6;
+    selfBuffs.push({ type: 'defUp', remaining: tauntDur }, { type: 'taunt', remaining: tauntDur });
+    targetBuffs.push({ type: 'patkUp', remaining: buffDur });
   }
   if (action === 'buff_ally_haste_tp' || action === 'ub_hourglass_paradox') {
-    targetBuffs.push({ type: 'haste', remaining: 5 });
+    targetBuffs.push({ type: 'haste', remaining: skillObj?.durationSec ?? skillObj?.hasteDurationSec ?? 5 });
   }
   if (action === 'buff_all_allies_atk_haste') {
-    targetBuffs.push({ type: 'atkUp', remaining: 6 }, { type: 'haste', remaining: 6 });
+    const dur = skillObj?.durationSec ?? 6;
+    targetBuffs.push({ type: 'atkUp', remaining: dur }, { type: 'haste', remaining: dur });
   }
   if (action === 'ub_magic_barrier_all') {
-    targetBuffs.push({ type: 'mdefUp', remaining: 6 });
+    targetBuffs.push({ type: 'mdefUp', remaining: skillObj?.mdefDurationSec ?? 6 });
   }
   if (action === 'shield_lowest_hp') {
-    targetBuffs.push({ type: 'defUp', remaining: 5 });
+    targetBuffs.push({ type: 'defUp', remaining: skillObj?.durationSec ?? skillObj?.defDuration ?? 5 });
   }
 
   if (
@@ -1337,31 +1878,33 @@ function classifySkillPreview(character, skillKey) {
     (action === 'ub_aegis_cataclysm' && desc.includes('stun')) ||
     action === 'ub_tsumugi_capture_web'
   ) {
-    targetDebuffs.push({ type: 'stun', remaining: 2.5 });
+    targetDebuffs.push({ type: 'stun', remaining: skillObj?.stunSec ?? 2.5 });
   }
   if (displacement) {
-    targetDebuffs.push({ type: 'knockback', remaining: 1.5 });
+    targetDebuffs.push({ type: 'knockback', remaining: skillObj?.knockbackDuration ?? 1.5 });
   }
   if (action === 'ub_phantom_severance') {
-    targetDebuffs.push({ type: 'silence', remaining: 2.0 }, { type: 'defDown', remaining: 5 });
+    targetDebuffs.push(
+      { type: 'silence', remaining: skillObj?.silenceSec ?? 2.0 },
+      { type: 'defDown', remaining: skillObj?.shredDurationSec ?? 5 }
+    );
   }
-  if (action === 'phys_def_shred' || action === 'flank_shred_strike') {
-    targetDebuffs.push({ type: 'defDown', remaining: 5 });
+  if (action === 'phys_def_shred' || action === 'flank_shred_strike' || action === 'phys_pdef_shred') {
+    targetDebuffs.push({ type: 'defDown', remaining: skillObj?.durationSec ?? (action === 'phys_pdef_shred' ? 12 : 5) });
   }
   if (action === 'mag_mdef_shred' || action === 'ub_cataclysmic_meteor') {
-    targetDebuffs.push({ type: 'mdefDown', remaining: 5 });
+    targetDebuffs.push({ type: 'mdefDown', remaining: skillObj?.durationSec ?? skillObj?.shredDurationSec ?? 5 });
   }
   if (action === 'phys_highest_matk_debuff' || action === 'ub_tamaki_cat_strike') {
-    targetDebuffs.push({ type: 'matkDown', remaining: 5 });
+    targetDebuffs.push({ type: 'matkDown', remaining: skillObj?.durationSec ?? skillObj?.shredDurationSec ?? 5 });
   }
   if (action === 'mag_slow_enemy' || action === 'phys_aoe_700_slow') {
-    targetDebuffs.push({ type: 'slow', remaining: 5 });
+    targetDebuffs.push({ type: 'slow', remaining: skillObj?.durationSec ?? skillObj?.slowSec ?? 5 });
   }
   if (action === 'mag_aoe_burn' || action === 'ub_cataclysmic_meteor') {
-    const burnSec = Math.round(skillObj?.burnDuration || (action === 'ub_cataclysmic_meteor' ? 5 : 4));
+    const burnSec = Math.round(skillObj?.burnDuration ?? (action === 'ub_cataclysmic_meteor' ? 5 : 4));
     targetDebuffs.push({ type: 'burn', remaining: burnSec });
   }
-
   // Determine how many enemy rows (1=Front, 2=Front+Mid, 3=Front+Mid+Back) an AoE reaches
   let aoeTargetCount = 1;
   if (scenario === 'enemy_aoe') {
@@ -1419,8 +1962,8 @@ function computePreviewDamage(attackerStats, targetStats, mult, damageType, shre
   const pen = isMag ? attackerStats?.mpen || 0 : attackerStats?.ppen || 0;
   const rawDef = (isMag ? targetStats?.mdef || 250 : targetStats?.pdef || 250) * shredMult;
   const effDef = Math.max(0, rawDef - pen);
-  const mitigation = 100 / (100 + effDef * 0.6);
-  return Math.max(80, Math.round(atk * (mult || 1.0) * mitigation));
+  const baseDamage = atk * (mult || 1.0);
+  return Math.max(1, Math.floor(baseDamage / (1 + effDef / 100)));
 }
 
 function openSkillPreview(character, skillKey) {
@@ -1594,6 +2137,8 @@ function playSkillPreviewAnimation() {
   const setPreviewCasterState = (cssAnim, rigAnimKey = 'idle', rigPhase = 'idle', durationSec = 0.5) => {
     const casterAnimEl = document.getElementById('preview-caster-anim');
     if (skillPreviewState.casterRig) {
+      skillPreviewState.casterRig.animState =
+        cssAnim === 'anim-hit' ? 'hit' : cssAnim === 'anim-knockback' ? 'knockback' : rigAnimKey === 'walk' ? 'walk' : 'idle';
       skillPreviewState.casterRig.activeAnimKey = rigAnimKey;
       skillPreviewState.casterRig.phase = rigPhase;
       skillPreviewState.casterRig.phaseElapsed = 0;
@@ -1606,6 +2151,9 @@ function playSkillPreviewAnimation() {
       casterAnimEl.className = '';
     } else {
       casterAnimEl.className = cssAnim;
+    }
+    if (typeof hasActionFrames === 'function' && hasActionFrames(c.id) && skillPreviewState.casterRig) {
+      casterAnimEl.innerHTML = renderCharacterSpriteSVG(skillPreviewState.casterRig, false);
     }
   };
 
@@ -1644,6 +2192,15 @@ function playSkillPreviewAnimation() {
   const persistentAllyBuffs = [];
   const persistentEnemyDebuffs = [];
 
+  function scheduleNextPreviewStep(nextIdx, delayMs = 650) {
+    const tNext = setTimeout(() => {
+      const modal = document.getElementById('skill-preview-modal');
+      if (!modal || modal.classList.contains('hidden')) return;
+      runStep(nextIdx);
+    }, delayMs);
+    skillPreviewState.timers.push(tNext);
+  }
+
   function runStep(stepIdx) {
     if (stepIdx >= stepInfos.length) {
       const replayTimer = setTimeout(() => {
@@ -1661,6 +2218,7 @@ function playSkillPreviewAnimation() {
     }
 
     const step = stepInfos[stepIdx];
+    try {
 
     // Special step: Front Dummy attacks caster (used for before/after defensive self-buff comparison)
     if (step.skillKey === 'dummy_attack') {
@@ -1682,7 +2240,15 @@ function playSkillPreviewAnimation() {
 
       const tDummyStrike = setTimeout(() => {
         if (atkAnim) atkAnim.className = 'anim-strike';
-        if (casterAnim) casterAnim.className = 'anim-hit';
+        if (skillPreviewState.casterRig) {
+          skillPreviewState.casterRig.animState = 'hit';
+        }
+        if (casterAnim) {
+          casterAnim.className = 'anim-hit';
+          if (typeof hasActionFrames === 'function' && hasActionFrames(c.id)) {
+            casterAnim.innerHTML = renderCharacterSpriteSVG(skillPreviewState.casterRig, false);
+          }
+        }
 
         const hasShield = !document.getElementById('preview-caster-shield')?.classList.contains('hidden');
         const defMult = isAfterBuff ? 1.35 : 1.0;
@@ -1729,19 +2295,37 @@ function playSkillPreviewAnimation() {
         : `${step.phaseLabel}: ${info.skillObj.name} (${stepIdx + 1}/${stepInfos.length}) • Auto-Replays`;
     }
 
+    const paceMult = typeof PACE_CONFIG !== 'undefined' ? PACE_CONFIG.phaseDurationMultiplier : 1;
+    const minWindup = typeof PACE_CONFIG !== 'undefined' ? PACE_CONFIG.minWindupSec : 0.2;
+    const minFollow = typeof PACE_CONFIG !== 'undefined' ? PACE_CONFIG.minFollowThroughSec : 0.2;
+    const actionSpeed = Math.max(0.25, Number(c.stats?.actionSpeed) || 1.0);
+    const baseWindup = info.skillObj?.windupSec ?? (step.skillKey === 'auto' ? 0.24 : 0.38);
+    const baseFollow = info.skillObj?.followThroughSec ?? (step.skillKey === 'auto' ? 0.24 : 0.42);
+    const windupSec = Math.max(minWindup, baseWindup * paceMult);
+    const followSec = Math.max(minFollow, baseFollow * paceMult);
+    const windupMs = Math.round(windupSec * 1000);
+    const followMs = Math.round(followSec * 1000);
+    const idleMs = Math.round((1000 / actionSpeed) * 0.65);
+
     const casterAnim = document.getElementById('preview-caster-anim');
-    setPreviewCasterState('anim-windup', step.skillKey, 'windup', 0.52);
+    setPreviewCasterState('anim-windup', step.skillKey, 'windup', windupSec);
 
     // Red ground warning circle for enemy AoE skills showing exact range coverage
     let aoeWarningHtml = '';
     if (info.scenario === 'enemy_aoe' && enemyDummies.length > 0) {
-      const hitDummies = enemyDummies.slice(0, info.aoeTargetCount || 3);
-      const xs = hitDummies.map((d) => currentDummyX.get(d.id) ?? d.x);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const centerX = (minX + maxX) / 2;
-      const widthPct = Math.max(18, maxX - minX + 18);
-      aoeWarningHtml = `<div class="preview-aoe-warning" style="left:${centerX}%; top:71%; width:${widthPct}%;"></div>`;
+      if (info.skillObj?.action === 'ub_cataclysmic_meteor') {
+        const anchorX = currentDummyX.get(enemyDummies[0].id) ?? enemyDummies[0].x;
+        const zoneWidthPct = Math.max(22, Math.min(54, ((info.skillObj?.aoeRange || 400) / 1000) * 44));
+        aoeWarningHtml = `<div class="preview-aoe-warning" style="left:${anchorX}%; top:71%; width:${zoneWidthPct}%;"></div>`;
+      } else {
+        const hitDummies = enemyDummies.slice(0, info.aoeTargetCount || 3);
+        const xs = hitDummies.map((d) => currentDummyX.get(d.id) ?? d.x);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const centerX = (minX + maxX) / 2;
+        const widthPct = Math.max(18, maxX - minX + 18);
+        aoeWarningHtml = `<div class="preview-aoe-warning" style="left:${centerX}%; top:71%; width:${widthPct}%;"></div>`;
+      }
     }
 
     const callout = info.skillObj.callout || info.skillObj.name;
@@ -1755,8 +2339,23 @@ function playSkillPreviewAnimation() {
       </div>
     `;
 
+    let stepAdvanced = false;
+    const advanceToNextStep = () => {
+      if (stepAdvanced) return;
+      stepAdvanced = true;
+      clearTimeout(fallbackAdvanceTimer);
+      const modal = document.getElementById('skill-preview-modal');
+      if (!modal || modal.classList.contains('hidden')) return;
+      runStep(stepIdx + 1);
+    };
+
+    const fallbackAdvanceTimer = setTimeout(() => {
+      advanceToNextStep();
+    }, windupMs + followMs + idleMs + 2200);
+    skillPreviewState.timers.push(fallbackAdvanceTimer);
+
     const tStrike = setTimeout(() => {
-      setPreviewCasterState('anim-strike', step.skillKey, 'strike', 0.72);
+      setPreviewCasterState('anim-strike', step.skillKey, 'strike', followSec);
 
       if (info.selfBuffs?.length) {
         persistentCasterBuffs.push(...info.selfBuffs);
@@ -1903,11 +2502,115 @@ function playSkillPreviewAnimation() {
             targetPopup = calcDmg.toLocaleString();
           }
 
-          fxItems.push(`
-            <div class="preview-fx-ring absolute" style="left:${dx}%; top:60%; border:3px solid ${info.fxColor}; box-shadow:0 0 18px ${info.fxColor};"></div>
-            <div class="floating-popup absolute z-30 ${info.popupClass}" style="left:${dx}%; top:${d.y - 20}%;">${targetPopup}</div>
-          `);
-        });
+          if (info.skillObj?.customCutsceneStyle === 'rino_arrow_rain' && !isAllyStep) {
+            const volleyHits = Math.max(1, Math.round(info.skillObj?.hits || 4));
+            const perVolleyVal = Math.max(80, Math.round(Number(String(targetPopup).replace(/,/g, '')) / volleyHits));
+            const volleyShafts = [-10, -5, 0, 5, 10]
+              .map(
+                (off, vIdx) =>
+                  `<div class="ub-arrow-shaft" style="left:${Math.max(12, Math.min(92, dx + off)).toFixed(1)}%;animation-delay:${vIdx * 20}ms;"></div>`
+              )
+              .join('');
+            fxItems.push(
+              `<div class="ub-arrow-volley-rain"><div class="ub-arrow-fire-glow" style="left:${dx}%;width:28%;"></div>${volleyShafts}</div>`
+            );
+            for (let h = 0; h < volleyHits; h++) {
+              const hTimer = setTimeout(() => {
+                const modal = document.getElementById('skill-preview-modal');
+                if (!modal || modal.classList.contains('hidden')) return;
+                const hitNum = (perVolleyVal + h * 17).toLocaleString();
+                const hitLeft = Math.max(14, Math.min(92, dx + (h - 1.5) * 3.5));
+                const hitTop = Math.max(24, d.y - 16 - h * 7);
+                fxLayer.insertAdjacentHTML(
+                  'beforeend',
+                  `<div class="floating-popup absolute z-30 ${info.popupClass}" style="left:${hitLeft.toFixed(1)}%; top:${hitTop}%;">${hitNum}</div>`
+                );
+              }, h * 140);
+              skillPreviewState.timers.push(hTimer);
+            }
+          }
+
+          if (info.skillObj?.action === 'ub_lyra_piercing_arrow' && !isAllyStep && idx === 0) {
+            const lineStart = Math.max(10, Math.min(84, currentCasterX + 6));
+            const lineEnd = Math.max(lineStart + 14, Math.min(94, dx + 18));
+            fxItems.push(
+              `<div class="ub-pierce-line-fx"><div class="ub-pierce-wind-ring" style="left:${Math.min(86, currentCasterX + 10).toFixed(1)}%;"></div><div class="ub-pierce-arrow-beam" style="left:${lineStart.toFixed(1)}%;width:${(lineEnd - lineStart).toFixed(1)}%;"></div></div>`
+            );
+          }
+
+          if (info.skillObj?.action === 'ub_kyouka_cosmo_flash' && !isAllyStep) {
+            const pumpHits = Math.max(2, Math.round(info.skillObj?.hits || 5));
+            const totalNumeric = Number(String(targetPopup).replace(/,/g, ''));
+            const perHitVal = Number.isFinite(totalNumeric) && totalNumeric > 0
+              ? Math.max(80, Math.round(totalNumeric / pumpHits))
+              : null;
+            const jetLeft = Math.max(10, Math.min(84, currentCasterX + 5));
+            const jetWidth = Math.max(16, Math.min(82, dx - jetLeft + 8));
+            const pumpLeft = Math.max(12, Math.min(84, currentCasterX + 6));
+            fxItems.push(
+              `<div class="ub-cosmo-pump-fx"><div class="ub-cosmo-pump-source" style="left:${pumpLeft.toFixed(1)}%;"></div><div class="ub-cosmo-stream-jet" style="left:${jetLeft.toFixed(1)}%;width:${jetWidth.toFixed(1)}%;"></div><div class="ub-cosmo-splash-ring" style="left:${dx}%;"></div></div>`
+            );
+            for (let h = 0; h < pumpHits; h++) {
+              const hTimer = setTimeout(() => {
+                const modal = document.getElementById('skill-preview-modal');
+                if (!modal || modal.classList.contains('hidden')) return;
+                const pulseLeft = Math.max(14, Math.min(92, dx + ((h % 3) - 1) * 3.2));
+                const pulseTop = Math.max(22, d.y - 16 - h * 6);
+                const hitLabel = perHitVal !== null ? (perHitVal + h * 13).toLocaleString() : targetPopup;
+                fxLayer.insertAdjacentHTML(
+                  'beforeend',
+                  `<div class="ub-cosmo-pump-fx"><div class="ub-cosmo-pump-source" style="left:${pumpLeft.toFixed(1)}%;"></div><div class="ub-cosmo-stream-jet" style="left:${jetLeft.toFixed(1)}%;width:${jetWidth.toFixed(1)}%;"></div><div class="ub-cosmo-splash-ring" style="left:${pulseLeft.toFixed(1)}%;"></div></div>
+                   <div class="floating-popup absolute z-30 ${info.popupClass}" style="left:${pulseLeft.toFixed(1)}%; top:${pulseTop}%;">${hitLabel}</div>`
+                );
+              }, h * 120);
+              skillPreviewState.timers.push(hTimer);
+            }
+          }
+
+          const falloffPerHit = typeof info.skillObj?.falloffPerHit === 'number' ? info.skillObj.falloffPerHit : 0.2;
+          const falloffMult = info.skillObj?.action === 'ub_lyra_piercing_arrow' && !isAllyStep
+            ? Math.max(0.2, 1 - falloffPerHit * idx)
+            : 1;
+          const adjustedPopup = falloffMult < 1 && Number.isFinite(Number(String(targetPopup).replace(/,/g, '')))
+            ? Math.max(80, Math.round(Number(String(targetPopup).replace(/,/g, '')) * falloffMult)).toLocaleString()
+            : targetPopup;
+
+          if (info.skillObj?.action === 'ub_cataclysmic_meteor' && !isAllyStep) {
+            const firstDummy = enemyDummies[0] || d;
+            const firstX = currentDummyX.get(firstDummy.id) ?? firstDummy.x;
+            const distFromCenter = Math.abs(dx - firstX);
+            const zoneFactor = distFromCenter <= 12 ? 1.0 : 0.7;
+            const parsedFromAdjusted = Number(String(adjustedPopup ?? '').replace(/[^0-9.]/g, ''));
+            const fallbackCalc = d.stats
+              ? computePreviewDamage(c.stats, d.stats, info.mult ?? 2.4, info.damageType ?? 'magical', 1.0, 1.0)
+              : 2400;
+            const baseNum = Number.isFinite(parsedFromAdjusted) && parsedFromAdjusted > 0
+              ? parsedFromAdjusted
+              : fallbackCalc;
+            const zoneDmgPopup = Math.max(80, Math.round(baseNum * zoneFactor)).toLocaleString();
+
+            const zoneWidthPct = Math.max(24, Math.min(56, ((info.skillObj?.aoeRange ?? 400) / 1000) * 44));
+            const burnSec = Math.round(info.skillObj?.burnDuration ?? 5);
+            const badgeTop = Math.max(16, d.y - 34);
+            const dmgTop = Math.max(26, d.y - 16);
+            const meteorHtml = idx === 0
+              ? `<div class="ub-orin-burn-zone" style="left:${firstX.toFixed(1)}%;top:71%;width:${zoneWidthPct.toFixed(1)}%;"></div>
+                 <div class="ub-dim-meteor" style="left:${firstX.toFixed(1)}%;"></div>`
+              : '';
+            const badgeHtml = `<div class="floating-popup absolute z-40 text-orange-300 font-extrabold text-xs" style="left:${dx}%; top:${badgeTop}%;">${zoneFactor < 1 ? '70% EDGE' : '100% CORE'} • BURN ${burnSec}s</div>`;
+            const popupHtml = `<div class="floating-popup absolute z-40 ${info.popupClass || 'pcrd-num-magic font-mono-num text-2xl sm:text-3xl'}" style="left:${dx}%; top:${dmgTop}%;">${zoneDmgPopup}</div>`;
+            fxItems.push(
+              `${meteorHtml}
+               <div class="preview-fx-ring absolute" style="left:${dx}%; top:60%; border:3px solid ${info.fxColor}; box-shadow:0 0 18px ${info.fxColor};"></div>
+               ${badgeHtml}
+               ${popupHtml}`
+            );
+          } else {
+            fxItems.push(`
+              <div class="preview-fx-ring absolute" style="left:${dx}%; top:60%; border:3px solid ${info.fxColor}; box-shadow:0 0 18px ${info.fxColor};"></div>
+              <div class="floating-popup absolute z-30 ${info.popupClass}" style="left:${dx}%; top:${d.y - 20}%;">${adjustedPopup}</div>
+            `);
+          }        });
       }
 
       fxLayer.innerHTML = fxItems.join('');
@@ -1919,8 +2622,9 @@ function playSkillPreviewAnimation() {
           if (dAnim) dAnim.className = 'anim-idle';
         });
 
-        // Realistic dummy counter-attack (skip during explicit dummy_attack comparison sequences)
+        // Realistic dummy counter-attack (skip during rotation loop and def_apply comparisons)
         const shouldCounter =
+          !isLoopPreview &&
           enemyDummies.length > 0 &&
           step.compareMode !== 'def_apply' &&
           !info.targetDebuffs?.some((deb) => deb.type === 'stun');
@@ -1942,8 +2646,15 @@ function playSkillPreviewAnimation() {
 
           const tCounterStrike = setTimeout(() => {
             if (atkAnim) atkAnim.className = 'anim-strike';
-            if (casterAnim) casterAnim.className = 'anim-hit';
-
+            if (skillPreviewState.casterRig) {
+              skillPreviewState.casterRig.animState = 'hit';
+            }
+            if (casterAnim) {
+              casterAnim.className = 'anim-hit';
+              if (typeof hasActionFrames === 'function' && hasActionFrames(c.id)) {
+                casterAnim.innerHTML = renderCharacterSpriteSVG(skillPreviewState.casterRig, false);
+              }
+            }
             const hasShield = !document.getElementById('preview-caster-shield')?.classList.contains('hidden');
             const counterText = hasShield ? 'ABSORBED!' : '420';
             const counterClass = hasShield
@@ -1959,21 +2670,25 @@ function playSkillPreviewAnimation() {
               if (atkAnim) atkAnim.className = 'anim-idle';
               setPreviewCasterState('anim-idle', 'idle', 'idle', 0.5);
 
-              const tNext = setTimeout(() => runStep(stepIdx + 1), stepInfos.length > 1 ? 650 : 350);
+              const tNext = setTimeout(advanceToNextStep, stepInfos.length > 1 ? idleMs : 350);
               skillPreviewState.timers.push(tNext);
             }, 420);
             skillPreviewState.timers.push(tCounterEnd);
           }, needsWalkBack ? 420 : 120);
           skillPreviewState.timers.push(tCounterStrike);
         } else {
-          const tNext = setTimeout(() => runStep(stepIdx + 1), stepInfos.length > 1 ? 650 : 350);
+          const tNext = setTimeout(advanceToNextStep, stepInfos.length > 1 ? idleMs : 350);
           skillPreviewState.timers.push(tNext);
         }
-      }, 720);
+      }, followMs);
       skillPreviewState.timers.push(tRecover);
-    }, 520);
+    }, windupMs);
 
     skillPreviewState.timers.push(tStrike);
+    } catch (err) {
+      console.warn('Skill preview step error, advancing:', err);
+      scheduleNextPreviewStep(stepIdx + 1, 250);
+    }
   }
 
   // Opening walk-in phase so character and dummies walk into realistic engagement range
@@ -2094,6 +2809,10 @@ function renderCharacterViewer() {
       if (tpl) bindCharacterTooltip(btn, tpl);
       btn.addEventListener('click', () => {
         hideCharacterTooltip();
+        if (window.__INITIAL_PAGE__ === 'character' && tpl) {
+          window.location.href = `character_viewer/?id=${encodeURIComponent(tpl.id)}`;
+          return;
+        }
         characterViewerState.index = idx;
         characterViewerState.mode = 'detail';
         renderCharacterViewer();
@@ -2153,8 +2872,8 @@ function renderCharacterViewer() {
     ['HP', (s.maxHp || 0).toLocaleString()],
     ['Physical Attack', (s.patk || 0).toLocaleString()],
     ['Magic Attack', (s.matk || 0).toLocaleString()],
-    ['Physical Critical', (s.pcrit || 0).toLocaleString()],
-    ['Magic Critical', (s.mcrit || 0).toLocaleString()],
+    ['Critical Rate', '20%'],
+    ['Critical Damage', '150%'],
     ['Physical Defense', (s.pdef || 0).toLocaleString()],
     ['Magic Defense', (s.mdef || 0).toLocaleString()],
     ['Physical Penetration', (s.ppen || 0).toLocaleString()],
@@ -2163,11 +2882,11 @@ function renderCharacterViewer() {
     ['Dodge', (s.dodge || 0).toLocaleString()],
     ['Accuracy', (s.accuracy || 0).toLocaleString()],
     ['HP Recovery Rate', `${s.hpRecoveryRate || 0}`],
-    ['TP Recovery Rate', `${s.tpRecoveryRate || 0}`],
+    ['TP Recovery Rate', `${s.tp_recovery_rate ?? s.tpRecoveryRate ?? 0}`],
     ['Wave HP Recovery', (s.waveHpRecovery || 0).toLocaleString()],
-    ['Wave TP Recovery', (s.waveTpRecovery || 0).toLocaleString()],
+    ['Wave TP Recovery', (s.wave_tp_recovery ?? s.waveTpRecovery ?? 0).toLocaleString()],
     ['HP Reduce Rate', `${s.hpReduceRate || 0}`],
-    ['TP Reduce Rate', `${s.tpReduceRate || 0}`],
+    ['TP Reduce Rate', `${s.tp_reduce_rate ?? s.tpReduceRate ?? 0}`],
     ['Attack Range', `${attackRange}`],
     ['Move Speed', `${s.moveSpeed || 240}`],
   ];
@@ -2284,12 +3003,11 @@ function renderCharacterViewer() {
         </button>
 
         <div class="relative flex flex-col items-center justify-center">
-          <div id="viewer-rig-stage" data-tpl-id="${c.id}" class="pcrd-viewer-model ${typeof hasCharacterRig === 'function' && hasCharacterRig(c.id) ? '' : 'anim-idle'} relative z-10 drop-shadow-[0_12px_16px_rgba(15,23,42,0.35)]">
+          <div id="viewer-rig-stage" data-tpl-id="${c.id}" class="pcrd-viewer-model ${typeof hasCharacterRig === 'function' && hasCharacterRig(c.id) ? 'scale-125 mb-2' : 'anim-idle'} relative z-10 drop-shadow-[0_12px_16px_rgba(15,23,42,0.35)]">
             ${renderCharacterSpriteSVG({ templateId: c.id, side: 'player' }, false)}
           </div>
-          <div class="pcrd-pedestal-ring -mt-7"></div>
+          <div class="pcrd-pedestal-ring -mt-4"></div>
         </div>
-
         <button id="viewer-next-btn" title="Next Character" class="absolute right-0 sm:right-2 w-11 h-16 rounded-2xl bg-white/85 hover:bg-white border-2 border-sky-300 text-sky-700 font-black text-2xl flex items-center justify-center shadow-lg active:scale-95 transition">
           ›
         </button>
@@ -2435,9 +3153,39 @@ function updatePreviewAndViewerRigs(rawDt) {
   }
 }
 
-function renderAllUI() {
+let _renderAllUiRaf = 0;
+
+function flushRenderAllUI() {
+  _renderAllUiRaf = 0;
   renderPageViews();
-  renderArena();
-  renderUbDeck();
-  renderUnitInspector();
+  if (state.page === 'battle' || state.page === 'dummy') {
+    renderArena();
+    renderUbDeck();
+  }
+  if (state.page === 'viewer') {
+    const viewerBody = document.getElementById('character-viewer-body');
+    if (viewerBody && typeof renderCharacterViewer === 'function') {
+      if (!viewerBody.innerHTML.trim() && typeof openCharacterViewer === 'function') {
+        openCharacterViewer();
+      } else {
+        renderCharacterViewer();
+      }
+    }
+  }
+  const menuModal = document.getElementById('hud-menu-modal');
+  if (menuModal && !menuModal.classList.contains('hidden')) {
+    renderUnitInspector();
+  }
+}
+
+function renderAllUI(options = {}) {
+  if (options.immediate) {
+    if (_renderAllUiRaf) {
+      cancelAnimationFrame(_renderAllUiRaf);
+    }
+    flushRenderAllUI();
+    return;
+  }
+  if (_renderAllUiRaf) return;
+  _renderAllUiRaf = requestAnimationFrame(flushRenderAllUI);
 }

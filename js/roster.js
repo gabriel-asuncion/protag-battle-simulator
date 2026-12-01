@@ -12,13 +12,15 @@ const POSITION_ZONES = [
 ];
 
 const MAX_TP = 1000;
+const BASE_ACTION_TP = 90;
+const BASE_KILL_TP = 200;
+const BASE_DAMAGE_TP_FACTOR = 500;
 const BATTLE_DURATION_SEC = 90;
 
 const TP_GAIN = {
-  hitDealtBase: 92,
-  damageTakenScale: 0.24,
-  damageTakenCap: 220,
-  killBonus: 250,
+  hitDealtBase: BASE_ACTION_TP,
+  damageTakenFactor: BASE_DAMAGE_TP_FACTOR,
+  killBonus: BASE_KILL_TP,
 };
 
 const PACE_CONFIG = {
@@ -32,10 +34,40 @@ const PACE_CONFIG = {
 };
 
 const CHARACTER_TEMPLATES = [];
-let TRAINING_DUMMY_TEMPLATE = null;
+const FALLBACK_TRAINING_DUMMY_TEMPLATE = {
+  id: 'training_dummy',
+  name: 'Training Dummy',
+  title: 'Sandbox Target',
+  positionZone: 'vanguard',
+  distance: 95,
+  damageType: 'physical',
+  stats: {
+    maxHp: 18000,
+    patk: 0,
+    matk: 0,
+    pdef: 120,
+    mdef: 120,
+    ppen: 0,
+    mpen: 0,
+    actionSpeed: 1.0,
+    dodge: 0,
+  },
+  openingLoop: [],
+  mainLoop: [],
+  autoSkills: {},
+  passives: [],
+  skills: {},
+  ub: null,
+};
+
+let TRAINING_DUMMY_TEMPLATE = FALLBACK_TRAINING_DUMMY_TEMPLATE;
 
 function getCharacterFolderBase(id) {
-  return `js/roster/${id}`;
+  const prefix =
+    typeof window !== 'undefined' && typeof window.__ROUTE_PREFIX__ === 'string'
+      ? window.__ROUTE_PREFIX__
+      : '';
+  return `${prefix}js/roster/${id}`;
 }
 
 function getCharacterAssetsDir(id) {
@@ -67,6 +99,8 @@ function registerCharacterTemplate(template) {
 }
 
 function getTemplateById(id) {
-  if (id === 'training_dummy') return TRAINING_DUMMY_TEMPLATE;
+  if (id === 'training_dummy') {
+    return TRAINING_DUMMY_TEMPLATE || FALLBACK_TRAINING_DUMMY_TEMPLATE;
+  }
   return CHARACTER_TEMPLATES.find((c) => c.id === id) || CHARACTER_TEMPLATES[0];
 }
