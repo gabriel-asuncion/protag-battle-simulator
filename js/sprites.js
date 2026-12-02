@@ -463,6 +463,8 @@ function renderFallbackChibiSVG(unit, isVictory = false) {
     neneka_okada: { primary: '#86198f', secondary: '#fae8ff', accent: '#e879f9', trim: '#f0abfc' },
     rino_ikeda: { primary: '#be123c', secondary: '#fff1f2', accent: '#fb7185', trim: '#fde047' },
     inori_sakamoto: { primary: '#9a3412', secondary: '#ffedd5', accent: '#f97316', trim: '#fbbf24' },
+    sharon: { primary: '#581c87', secondary: '#d8b4fe', accent: '#22c55e', trim: '#a855f7' },
+    kaori: { primary: '#b91c1c', secondary: '#fee2e2', accent: '#f59e0b', trim: '#fde047' },
     training_dummy: { primary: '#78350f', secondary: '#fde68a', accent: '#f59e0b', trim: '#94a3b8' },
   };
   const pal = palettes[id] || palettes.bram_ironclad;

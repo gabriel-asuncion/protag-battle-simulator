@@ -35,12 +35,24 @@
           </div>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <select id="sim-side-mode" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
-            <option value="any">Either Side (Random)</option>
-            <option value="player">Player Side</option>
-            <option value="enemy">Enemy Side</option>
-            <option value="both">Both Sides</option>
-          </select>
+          <div id="sim-mode-checkboxes" class="flex items-center gap-2 flex-wrap bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-300">
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 cursor-pointer select-none">
+              <input type="checkbox" class="sim-mode-chk accent-amber-500 w-3.5 h-3.5" value="against_real" checked />
+              <span>Against real team</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 cursor-pointer select-none">
+              <input type="checkbox" class="sim-mode-chk accent-amber-500 w-3.5 h-3.5" value="mirror_focus" />
+              <span>Mirror Focus character</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 cursor-pointer select-none">
+              <input type="checkbox" class="sim-mode-chk accent-amber-500 w-3.5 h-3.5" value="against_sustain" />
+              <span>Against Full sustain team</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 cursor-pointer select-none">
+              <input type="checkbox" class="sim-mode-chk accent-amber-500 w-3.5 h-3.5" value="mirror_team" />
+              <span>Mirror whole team</span>
+            </label>
+          </div>
           <button id="btn-sim-none" type="button" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-slate-200 hover:bg-slate-300 text-slate-800 transition">
             None (Random)
           </button>
@@ -91,6 +103,9 @@
   <script src="../../js/roster/lowan/lowan.js"></script>
   <script src="../../js/roster/lyra_windpiercer/lyra_windpiercer.js"></script>
   <script src="../../js/roster/mirella_hexthread/mirella_hexthread.js"></script>
+  <script src="../../js/roster/sharon/sharon.js"></script>
+  <script src="../../js/roster/kaori/kaori.js"></script>
+  <script src="../../js/roster/karina/karina.js"></script>
   <script src="../../js/roster/monica/monica.js"></script>
   <script src="../../js/roster/muimi/muimi.js"></script>
   <script src="../../js/roster/neneka_okada/neneka_okada.js"></script>
@@ -114,11 +129,17 @@
   <script>
     (function () {
       const STORAGE_KEY = 'aetherion_sim9_draft';
-      const draft = { selectedIds: [], sideMode: 'any' };
+      const MODE_LABELS = {
+        against_real: 'Against real team',
+        mirror_focus: 'Mirror Focus character',
+        against_sustain: 'Against Full sustain team',
+        mirror_team: 'Mirror whole team',
+      };
+      const draft = { selectedIds: [], simModes: ['against_real'] };
       const grid = document.getElementById('sim-draft-roster');
       const nameEl = document.getElementById('sim-selected-name');
       const countEl = document.getElementById('sim-selected-count');
-      const modeEl = document.getElementById('sim-side-mode');
+      const modeCheckboxes = Array.from(document.querySelectorAll('.sim-mode-chk'));
       const noneBtn = document.getElementById('btn-sim-none');
       const launchBtn = document.getElementById('sim-launch-battle-btn');
 
@@ -147,10 +168,13 @@
         draft.selectedIds = draft.selectedIds.filter((id) => units.some((u) => u.id === id));
         const chosen = units.filter((u) => draft.selectedIds.includes(u.id));
 
+        const activeModeLabels = draft.simModes.map((m) => MODE_LABELS[m] || m);
         countEl.textContent = String(chosen.length);
         nameEl.textContent = chosen.length
-          ? `${chosen.map((u) => u.name.split(' ')[0]).join(', ')} (${draft.sideMode})`
-          : 'None (Pure Random)';
+          ? `${chosen.map((u) => u.name).join(', ')} · [${activeModeLabels.join(' + ')}]`
+          : `None (Pure Random) · [${activeModeLabels.join(' + ')}]`;
+        const totalSets = draft.simModes.length;
+        launchBtn.textContent = `Start ${totalSets * 75} Battles (${totalSets} ${totalSets === 1 ? 'Set' : 'Sets'})`;
 
         grid.innerHTML = units
           .map((u, idx) => {
@@ -163,16 +187,16 @@
                   selected
                     ? 'border-amber-400 ring-2 ring-amber-300/80 bg-gradient-to-b from-amber-900 to-slate-950'
                     : 'border-slate-300 hover:border-sky-400 bg-gradient-to-b from-blue-900 to-indigo-950'
-                } overflow-hidden transition active:scale-95 flex flex-col items-center justify-between p-1.5 text-white"
+                } overflow-hidden transition active:scale-95 flex items-center justify-center p-1.5 text-white"
               >
-                <span class="self-end px-1.5 py-0.5 rounded bg-slate-950/75 text-[9px] font-mono-num font-bold text-amber-200">
+                <span class="absolute top-1 right-1 z-20 px-1.5 py-0.5 rounded bg-slate-950/80 text-[9px] font-mono-num font-bold text-amber-200">
                   ${selected ? `#${draft.selectedIds.indexOf(u.id) + 1}` : `#${idx + 1}`}
                 </span>
-                <div class="flex-1 flex items-center justify-center pointer-events-none">
+                <div class="w-full h-full flex items-center justify-center pb-4 pointer-events-none">
                   ${renderPortraitFallbackOrSprite(u)}
                 </div>
-                <span class="w-full text-center px-1 py-0.5 rounded bg-slate-950/80 text-[10px] font-extrabold truncate">
-                  ${u.name.split(' ')[0]}
+                <span class="absolute bottom-0 inset-x-0 z-20 text-center px-1 py-0.5 bg-slate-950/85 text-[10px] font-extrabold text-white truncate">
+                  ${u.name}
                 </span>
               </button>
             `;
@@ -197,12 +221,23 @@
         render();
       });
 
-      modeEl.addEventListener('change', () => {
-        draft.sideMode = modeEl.value;
-        render();
+      modeCheckboxes.forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const checked = modeCheckboxes.filter((c) => c.checked).map((c) => c.value);
+          if (checked.length === 0) {
+            chk.checked = true;
+            return;
+          }
+          draft.simModes = checked;
+          render();
+        });
       });
 
-      launchBtn.addEventListener('click', () => {
+      launchBtn.addEventListener('click', (e) => {
+        if (!draft.simModes.length) {
+          e.preventDefault();
+          return;
+        }
         sessionStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
       });
 

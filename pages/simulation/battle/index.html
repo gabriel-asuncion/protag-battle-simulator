@@ -136,6 +136,9 @@
   <script src="../../../js/roster/lowan/lowan.js"></script>
   <script src="../../../js/roster/lyra_windpiercer/lyra_windpiercer.js"></script>
   <script src="../../../js/roster/mirella_hexthread/mirella_hexthread.js"></script>
+  <script src="../../../js/roster/sharon/sharon.js"></script>
+  <script src="../../../js/roster/kaori/kaori.js"></script>
+  <script src="../../../js/roster/karina/karina.js"></script>
   <script src="../../../js/roster/monica/monica.js"></script>
   <script src="../../../js/roster/muimi/muimi.js"></script>
   <script src="../../../js/roster/neneka_okada/neneka_okada.js"></script>
@@ -158,13 +161,22 @@
   <script>
     (function () {
       const STORAGE_KEY = 'aetherion_sim9_draft';
-      let cfg = { selectedIds: [], sideMode: 'any' };
+      const MODE_LABELS = {
+        against_real: 'Against real team',
+        mirror_focus: 'Mirror Focus character',
+        against_sustain: 'Against Full sustain team',
+        mirror_team: 'Mirror whole team',
+      };
+      let cfg = { selectedIds: [], simModes: ['against_real'] };
       try {
         const parsed = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
         if (parsed && typeof parsed === 'object') {
           if (Array.isArray(parsed.selectedIds)) cfg.selectedIds = parsed.selectedIds;
           else if (parsed.pinnedId) cfg.selectedIds = [parsed.pinnedId];
-          if (parsed.sideMode) cfg.sideMode = parsed.sideMode;
+          if (Array.isArray(parsed.simModes) && parsed.simModes.length) {
+            cfg.simModes = parsed.simModes.filter((m) => Boolean(MODE_LABELS[m]));
+          }
+          if (!cfg.simModes.length) cfg.simModes = ['against_real'];
         }
       } catch (_) {}
 
@@ -204,11 +216,13 @@
         ? `Pinned (${pinnedPool.length}): ${pinnedPool.map((u) => u.name.split(' ')[0]).join(', ')} [${cfg.sideMode}] — click any card for fullscreen`
         : 'Real 4v4 squads — click any card for fullscreen';
 
-      const SIM_COUNT = 75;
+      const SIM_COUNT_PER_MODE = 75;
+      const SIM_COUNT = SIM_COUNT_PER_MODE * cfg.simModes.length;
       const CARDS_PER_PAGE = 9;
       const speeds = [1, 2, 4];
       let speedIdx = 0;
       let paused = false;
+      let resultsAutoShown = false;
       let gridPage = 0;
       let fullscreenId = null;
       let battles = [];
@@ -329,19 +343,48 @@
         return score;
       }
 
-      function pickRealTeam(side, usedIds, roster) {
+      function pickTeamTemplates(side, usedIds, roster, modeKey = 'against_real') {
         const pinnedPool = cfg.selectedIds
           .map((id) => roster.find((u) => u.id === id))
           .filter(Boolean);
         const picks = [];
-        for (const tpl of pinnedPool) {
-          if (picks.length >= 4 || usedIds.has(tpl.id)) continue;
-          const place =
-            cfg.sideMode === 'both' ||
-            cfg.sideMode === side ||
-            (cfg.sideMode === 'any' && Math.random() < 0.5);
-          if (place) {
+
+        if (side === 'enemy' && modeKey === 'against_sustain') {
+          const tanks = roster.filter((u) => classifyDraftRole(u) === 'tank');
+          const supports = roster.filter((u) => classifyDraftRole(u) === 'support');
+          const pickFrom = (arr, count) => {
+            const shuffled = [...arr].sort(() => Math.random() - 0.5);
+            for (const cand of shuffled) {
+              if (picks.length >= 4 || count <= 0) break;
+              if (!usedIds.has(cand.id)) {
+                picks.push(cand);
+                usedIds.add(cand.id);
+                count--;
+              }
+            }
+          };
+          pickFrom(tanks, 2);
+          pickFrom(supports, 2);
+          while (picks.length < 4 && roster.length) {
+            const fallback = roster.find((u) => !usedIds.has(u.id)) || roster[picks.length % roster.length];
+            picks.push(fallback);
+            usedIds.add(fallback.id);
+          }
+          return picks.slice(0, 4);
+        }
+
+        const includePinned =
+          side === 'player' ||
+          (side === 'enemy' && modeKey === 'mirror_focus');
+
+        if (includePinned) {
+          for (const tpl of pinnedPool) {
+            if (picks.length >= 4 || usedIds.has(tpl.id)) continue;
             picks.push(tpl);
+            usedIds.add(tpl.id);
+          }
+        } else if (side === 'enemy' && modeKey === 'against_real') {
+          for (const tpl of pinnedPool) {
             usedIds.add(tpl.id);
           }
         }
@@ -371,7 +414,11 @@
         while (picks.length < 4 && roster.length) {
           picks.push(roster[picks.length % roster.length]);
         }
-        return picks.slice(0, 4).map((tpl, i) => {
+        return picks.slice(0, 4);
+      }
+
+      function buildSimTeamUnits(side, templates) {
+        return templates.slice(0, 4).map((tpl, i) => {
           const st = tpl.stats || {};
           const maxHp = Math.max(1000, Number(st.maxHp || 12000));
           const atk = Math.max(200, Number(tpl.damageType === 'magical' ? (st.matk || st.patk || 1400) : (st.patk || st.matk || 1400)));
@@ -384,6 +431,13 @@
             tpl?.autoSkills?.skill2,
             tpl?.autoSkills?.skill3,
           ].filter(Boolean);
+          const actionNamesText = [
+            ubCfg?.action,
+            ...skillEntries.map((sk) => sk?.action),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
           const supportKitText = [
             ubCfg?.action,
             ubCfg?.desc,
@@ -393,13 +447,27 @@
             .join(' ')
             .toLowerCase();
           const hasHealSkill =
-            Boolean(ubCfg?.healMult || ubCfg?.healFlatBase || ubCfg?.healMatkMult) ||
-            skillEntries.some((sk) => Boolean(sk?.healMult || sk?.healFlatBase || sk?.healMatkMult)) ||
+            Boolean(ubCfg?.healMult || ubCfg?.healFlatBase || ubCfg?.healMatkMult || ubCfg?.healHpPct) ||
+            skillEntries.some((sk) => Boolean(sk?.healMult || sk?.healFlatBase || sk?.healMatkMult || sk?.healHpPct || sk?.hotDurationSec)) ||
             /\b(heal|heals|healing|recover|recovers|leech|drain|vitae|dew)\b/.test(supportKitText);
           const hasShieldSkill =
             Boolean(ubCfg?.shieldMult || ubCfg?.shieldAmount || ubCfg?.shieldDefMult || ubCfg?.shieldHpPct) ||
             skillEntries.some((sk) => Boolean(sk?.shieldMult || sk?.shieldAmount || sk?.shieldDefMult || sk?.shieldHpPct)) ||
-            /\b(shield|shields|ward|aegis|barrier|fortress|veil)\b/.test(supportKitText);
+            (/(shield|barrier|aegis|ward|fortress|veil)/.test(actionNamesText) && !/(strip|block|shred)/.test(actionNamesText));
+          const poisonPassive = Array.isArray(tpl?.passives)
+            ? tpl.passives.find((p) => p && p.type === 'post_action_poison_all')
+            : null;
+          const hasPostActionPoison = Boolean(poisonPassive);
+          const postActionPoisonDur = Number(poisonPassive?.poisonDurationSec ?? 4);
+          const postActionPoisonEveryN = Math.max(1, Math.round(Number(poisonPassive?.everyNActions ?? 1)));
+          const rampPassive = Array.isArray(tpl?.passives)
+            ? tpl.passives.find((p) => p && p.type === 'same_target_ramp_stacks')
+            : null;
+          const battleStartPhysDmg = Array.isArray(tpl?.passives)
+            ? tpl.passives
+                .filter((p) => p && p.type === 'battle_start' && p.buff?.type === 'physDmgUp')
+                .reduce((sum, p) => sum + Number(p.buff?.val || 0), 0)
+            : 0;
 
           const rawHealRef =
             Number(ubCfg?.healFlatBase || 0) ||
@@ -445,6 +513,29 @@
             shieldBase,
             hasHealSkill,
             hasShieldSkill,
+            hasPostActionPoison,
+            postActionPoisonDur,
+            postActionPoisonEveryN,
+            poisonActionCount: 0,
+            poisonRemaining: 0,
+            poisonTickAccum: 0,
+            poisonSourceUid: null,
+            buffBlockRemaining: 0,
+            rampCfg: rampPassive
+              ? {
+                  maxStacks: Math.max(1, Math.round(Number(rampPassive.maxStacks ?? 5))),
+                  physDmgPerStack: Number(rampPassive.physDmgPerStack ?? 0.12),
+                  critPerStack: Number(rampPassive.critPerStack ?? 0.06),
+                  sustainReductionAtMax: Number(rampPassive.sustainReductionAtMax ?? 0.30),
+                  hitTpMult: Number(rampPassive.hitTpMult ?? 2.0),
+                  stackDurationSec: Number(rampPassive.stackDurationSec ?? 12),
+                }
+              : null,
+            rampTargetUid: null,
+            rampStacks: [],
+            ubCastCount: 0,
+            permAtkBonusPct: 0,
+            basePhysDmgBonus: battleStartPhysDmg,
             dmgDealt: 0,
             dmgTaken: 0,
             healDone: 0,
@@ -455,11 +546,19 @@
         });
       }
 
-      function makeArena(id, roster) {
-        const pTeam = pickRealTeam('player', new Set(), roster);
-        const eTeam = pickRealTeam('enemy', new Set(), roster);
+      function makeArena(id, roster, modeKey = 'against_real') {
+        const pTemplates = pickTeamTemplates('player', new Set(), roster, modeKey);
+        const eTemplates =
+          modeKey === 'mirror_team'
+            ? [...pTemplates]
+            : pickTeamTemplates('enemy', new Set(), roster, modeKey);
+        const pTeam = buildSimTeamUnits('player', pTemplates);
+        const eTeam = buildSimTeamUnits('enemy', eTemplates);
+        const modeLabel = MODE_LABELS[modeKey] || modeKey;
         const b = {
           id,
+          modeKey,
+          modeLabel,
           elapsed: 0,
           ended: false,
           won: false,
@@ -472,7 +571,7 @@
             enemy: { dmgDealt: 0, dmgTaken: 0, healDone: 0, shieldGiven: 0, zoneMagicAmpDealt: 0, zoneTpGranted: 0 },
           },
         };
-        const initLine = `[${fmtClock(0)}] [Arena #${id}] Battle started (4 vs 4).`;
+        const initLine = `[${fmtClock(0)}] [Arena #${id}] [${modeLabel}] Battle started (4 vs 4).`;
         b.logs.push(initLine);
         allLogs.push(initLine);
         return b;
@@ -496,20 +595,26 @@
         const activePinned = cfg.selectedIds
           .map((id) => roster.find((u) => u.id === id))
           .filter(Boolean);
+        const modeText = cfg.simModes.map((m) => MODE_LABELS[m] || m).join(' + ');
         subEl.textContent = activePinned.length
-          ? `Selected (${activePinned.length}): ${activePinned.map((u) => u.name.split(' ')[0]).join(', ')} [${cfg.sideMode}] — click any card for fullscreen`
-          : 'Real 4v4 squads — click any card for fullscreen';
+          ? `Selected (${activePinned.length}): ${activePinned.map((u) => u.name).join(', ')} [${modeText}] — click any card for fullscreen`
+          : `Modes: [${modeText}] — click any card for fullscreen`;
 
         battles = [];
         allLogs = [];
         paused = false;
+        resultsAutoShown = false;
         pauseBtn.textContent = 'Pause';
+        resultModal.classList.add('hidden');
         logEl.innerHTML = '';
         countEl.textContent = '0';
 
         gridPage = 0;
-        for (let i = 1; i <= SIM_COUNT; i++) {
-          battles.push(makeArena(i, roster));
+        let arenaId = 1;
+        for (const modeKey of cfg.simModes) {
+          for (let i = 0; i < SIM_COUNT_PER_MODE; i++) {
+            battles.push(makeArena(arenaId++, roster, modeKey));
+          }
         }
         for (const entry of allLogs) {
           const row = document.createElement('div');
@@ -574,7 +679,41 @@
 
         for (const u of b.units) {
           if (!u.alive || u.hp <= 0) continue;
-          u.gauge += u.spd * 28 * dt;
+          if (u.buffBlockRemaining > 0) {
+            u.buffBlockRemaining = Math.max(0, u.buffBlockRemaining - dt);
+          }
+          if (Array.isArray(u.rampStacks) && u.rampStacks.length > 0) {
+            u.rampStacks = u.rampStacks.filter((st) => {
+              st.remaining -= dt;
+              return st.remaining > 0;
+            });
+          }
+          if (u.poisonRemaining > 0) {
+            u.poisonRemaining = Math.max(0, u.poisonRemaining - dt);
+            u.poisonTickAccum = (Number(u.poisonTickAccum) || 0) + dt;
+            if (u.poisonTickAccum >= 1.0) {
+              const ticks = Math.floor(u.poisonTickAccum);
+              u.poisonTickAccum -= ticks;
+              for (let t = 0; t < ticks && u.alive && u.hp > 0; t++) {
+                const dotDmg = Math.max(1, Math.round(u.hp * 0.04));
+                u.hp = Math.max(0, u.hp - dotDmg);
+                u.dmgTaken += dotDmg;
+                if (b.totals?.[u.side]) b.totals[u.side].dmgTaken += dotDmg;
+                const src = b.units.find((x) => x.uid === u.poisonSourceUid);
+                if (src) {
+                  src.dmgDealt += dotDmg;
+                  if (b.totals?.[src.side]) b.totals[src.side].dmgDealt += dotDmg;
+                }
+                if (u.hp <= 0 && u.alive) {
+                  u.alive = false;
+                  u.tp = 0;
+                  recordLog(b, `💀 ${u.name} (${u.side.toUpperCase()}) succumbed to Poison.`);
+                }
+              }
+            }
+          }
+          if (!u.alive || u.hp <= 0) continue;
+          u.gauge += (100 / Math.max(0.4, u.spd)) * dt;
           if (u.gauge >= 100) {
             u.gauge -= 100;
             const zone = getActiveZoneForUnit(b, u);
@@ -593,7 +732,11 @@
 
             const foes = b.units.filter((t) => t.alive && t.hp > 0 && t.side !== u.side);
             if (!foes.length) continue;
-            const target = foes[Math.floor(Math.random() * foes.length)];
+            const lockedFoe =
+              u.rampCfg && u.rampTargetUid && Array.isArray(u.rampStacks) && u.rampStacks.length > 0
+                ? foes.find((t) => t.uid === u.rampTargetUid)
+                : null;
+            const target = lockedFoe || foes[0];
             const isUb = u.tp >= 1000;
             if (isUb) u.tp = 0;
 
@@ -601,7 +744,38 @@
               zone && u.damageType === 'magical' && Number(zone.matkPct) > 0
                 ? 1 + Number(zone.matkPct)
                 : 1;
-            const baseRaw = u.atk * (isUb ? 2.15 : 1.0) * (100 / (100 + target.def * 0.45));
+            const hitsToApply = isUb && u.rampCfg
+              ? Math.max(1, Array.isArray(u.ubCfg?.hitMults) && u.ubCfg.hitMults.length ? u.ubCfg.hitMults.length : 5)
+              : 1;
+            if (isUb && u.templateId === 'kaori') {
+              const castIdx = Number(u.ubCastCount || 0);
+              const basePct = Number(u.ubCfg?.atkBuffBasePct ?? u.ubCfg?.selfAtkBuffPct ?? 0.12);
+              const stepPct = Number(u.ubCfg?.atkBuffStepPct ?? 0.06);
+              u.ubCastCount = castIdx + 1;
+              u.permAtkBonusPct = (Number(u.permAtkBonusPct) || 0) + (basePct + castIdx * stepPct);
+            }
+            if (u.rampCfg) {
+              if (u.rampTargetUid && u.rampTargetUid !== target.uid) {
+                u.rampStacks = [];
+              }
+              u.rampTargetUid = target.uid;
+              for (let h = 0; h < hitsToApply; h++) {
+                u.rampStacks.push({ remaining: u.rampCfg.stackDurationSec });
+              }
+              if (u.rampStacks.length > u.rampCfg.maxStacks) {
+                u.rampStacks.sort((a, z) => z.remaining - a.remaining);
+                u.rampStacks.length = u.rampCfg.maxStacks;
+              }
+            }
+            const physDmgMult =
+              u.damageType === 'physical'
+                ? 1 +
+                  (Number(u.basePhysDmgBonus) || 0) +
+                  (u.rampCfg ? u.rampStacks.length * u.rampCfg.physDmgPerStack : 0)
+                : 1;
+            const effAtk = u.atk * (1 + (Number(u.permAtkBonusPct) || 0));
+            const ubMult = Number(u.ubCfg?.mult) > 0 ? Number(u.ubCfg.mult) : 2.15;
+            const baseRaw = effAtk * (isUb ? ubMult : 1.0) * physDmgMult * (100 / (100 + target.def * 0.45));
             const raw = baseRaw * magicAmpMult;
             const mit = Math.max(1, Math.round(raw));
             const baseMit = Math.max(1, Math.round(baseRaw));
@@ -614,6 +788,12 @@
             target.hp = Math.max(0, target.hp - finalDmg);
             u.dmgDealt += finalDmg;
             target.dmgTaken += finalDmg;
+            if (target.rampCfg && target.rampStacks.length >= target.rampCfg.maxStacks) {
+              const bonusTp = Math.round(90 * ((target.rampCfg.hitTpMult ?? 2.0) - 1));
+              if (bonusTp > 0) {
+                target.tp = Math.min(1000, target.tp + bonusTp);
+              }
+            }
             if (zoneAmpDmg > 0) {
               u.zoneMagicAmpDealt = (Number(u.zoneMagicAmpDealt) || 0) + zoneAmpDmg;
               if (b.totals?.[u.side]) {
@@ -623,10 +803,19 @@
             if (b.totals?.[u.side]) b.totals[u.side].dmgDealt += finalDmg;
             if (b.totals?.[target.side]) b.totals[target.side].dmgTaken += finalDmg;
 
+            const getSimRecvSustainMult = (recipient) => {
+              if (!recipient?.rampCfg || !Array.isArray(recipient.rampStacks)) return 1;
+              if (recipient.rampStacks.length >= recipient.rampCfg.maxStacks) {
+                return Math.max(0, 1 - Number(recipient.rampCfg.sustainReductionAtMax ?? 0.30));
+              }
+              return 1;
+            };
+
             const grantHealToTarget = (healer, recipient, rawHealAmount) => {
               if (!healer || !recipient || !recipient.alive || recipient.hp <= 0) return 0;
               const missingHp = Math.max(0, recipient.maxHp - recipient.hp);
-              const actualHeal = Math.max(0, Math.min(missingHp, Math.round(rawHealAmount || 0)));
+              const scaledHeal = (rawHealAmount || 0) * getSimRecvSustainMult(recipient);
+              const actualHeal = Math.max(0, Math.min(missingHp, Math.round(scaledHeal)));
               if (actualHeal <= 0) return 0;
               recipient.hp = Math.min(recipient.maxHp, recipient.hp + actualHeal);
               healer.healDone = (Number(healer.healDone) || 0) + actualHeal;
@@ -638,7 +827,8 @@
 
             const grantShieldToTarget = (caster, recipient, rawShieldAmount) => {
               if (!caster || !recipient || !recipient.alive || recipient.hp <= 0) return 0;
-              const shieldAmt = Math.max(0, Math.round(rawShieldAmount || 0));
+              if (recipient.buffBlockRemaining > 0) return 0;
+              const shieldAmt = Math.max(0, Math.round((rawShieldAmount || 0) * getSimRecvSustainMult(recipient)));
               if (shieldAmt <= 0) return 0;
               recipient.shield = (Number(recipient.shield) || 0) + shieldAmt;
               caster.shieldGiven = (Number(caster.shieldGiven) || 0) + shieldAmt;
@@ -693,6 +883,13 @@
                 b,
                 `★ ${u.name} UB hit ${target.name} for ${finalDmg} DMG${ampTag} & deployed ${fieldRange}-range Zone (+${Math.round(matkPct * 100)}% Magic Amp, +${Math.round(tpGainPct * 100)}% TP Gain, +${tpRegenPerSec} TP/s for ${fieldDuration}s).`
               );
+            } else if (isUb && u.templateId === 'sharon') {
+              const blockDur = Number(u.ubCfg?.buffBlockDurationSec ?? 9);
+              for (const foe of foes) {
+                if (!foe.alive || foe.hp <= 0) continue;
+                foe.buffBlockRemaining = Math.max(Number(foe.buffBlockRemaining) || 0, blockDur);
+              }
+              recordLog(b, `★ ${u.name} UB hit ${target.name} for ${finalDmg} DMG & inflicted Buff Block (${blockDur}s) on all enemies.`);
             } else {
               const sustainParts = [];
               if (u.hasHealSkill) {
@@ -736,6 +933,19 @@
               target.alive = false;
               target.tp = 0;
               recordLog(b, `💀 ${target.name} (${target.side.toUpperCase()}) defeated.`);
+            }
+
+            if (u.hasPostActionPoison && u.alive && u.hp > 0) {
+              u.poisonActionCount = (Number(u.poisonActionCount) || 0) + 1;
+              const everyN = Math.max(1, Number(u.postActionPoisonEveryN || 1));
+              if (u.poisonActionCount % everyN === 0) {
+                const pDur = Number(u.postActionPoisonDur || 4);
+                for (const foe of foes) {
+                  if (!foe.alive || foe.hp <= 0) continue;
+                  foe.poisonRemaining = Math.max(Number(foe.poisonRemaining) || 0, pDur);
+                  foe.poisonSourceUid = u.uid;
+                }
+              }
             }
           }
         }
@@ -1060,9 +1270,18 @@
             : `Teammate Pull (${focusTpl.name}) -> No co-teammates recorded`
           : null;
 
+        const modeBreakdownLines = cfg.simModes.map((mKey) => {
+          const setBattles = allBattles.filter((b) => b.modeKey === mKey);
+          const setEnded = setBattles.filter((b) => b.ended);
+          const setWins = setEnded.filter((b) => b.won).length;
+          const setWr = setEnded.length ? ((setWins / setEnded.length) * 100).toFixed(1) : '0.0';
+          return `Mode [${MODE_LABELS[mKey] || mKey}] -> Battles: ${setBattles.length} | Player Wins: ${setWins}/${setEnded.length} (${setWr}% WR)`;
+        });
+
         const llmBlock = [
           '=== BENCHMARK EXECUTIVE SUMMARY (LLM READABLE) ===',
-          `Total Battles: ${total} | Completed: ${endedBattles.length} | Player Wins: ${wins} | Win Rate: ${winRatePct}%`,
+          `Total Battles: ${total} (${cfg.simModes.length} Set(s) x ${SIM_COUNT_PER_MODE}) | Completed: ${endedBattles.length} | Player Wins: ${wins} | Win Rate: ${winRatePct}%`,
+          ...modeBreakdownLines,
           `Effectiveness Score: ${effectivenessScore}/100 (${effectivenessVerdict}) | P/E Avg DMG Ratio: ${dmgRatio}`,
           `Player Avg / Battle -> Dealt: ${avgPDealt} | Taken: ${avgPTaken} | Heal/Shield: ${avgPHealShield} | Zone Magic Amp: ${avgPZoneAmp} | Zone TP Granted: ${avgPZoneTp}`,
           focusTpl
@@ -1283,6 +1502,17 @@
         if (!paused) {
           const stepDt = dt * speeds[speedIdx];
           for (const b of battles) stepArena(b, stepDt);
+          if (!resultsAutoShown && battles.length > 0 && battles.every((b) => b.ended)) {
+            resultsAutoShown = true;
+            paused = true;
+            pauseBtn.textContent = 'Resume';
+            renderGrid();
+            openResults();
+            const payload = buildFullExportPayload();
+            if (payload) {
+              downloadTextFile(payload, 'aetherion-sim75-benchmark');
+            }
+          }
         }
         drawAccum += dt;
         if (drawAccum >= 0.14) {

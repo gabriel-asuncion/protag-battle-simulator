@@ -65,10 +65,11 @@ registerCharacterTemplate({
       callout: 'Sorry I am late! Incoming!',
       windupSec: 0.34,
       followThroughSec: 0.38,
-      desc: 'At the beginning of battle, rushes late into the frontline, inflicts 160% Physical ATK to one enemy in front, and grants a +40% Physical Defense buff to self.',
+      desc: 'At the beginning of battle, rushes late into the frontline, inflicts 160% Physical ATK to one enemy in front, recovers 12% Max HP, and grants a +40% Physical Defense buff to self.',
       action: 'llima_opening_rush',
       mult: 1.60,
       pdefPct: 0.40,
+      healHpPct: 0.12,
       baseHitTp: 125,
     },
     skill2: {

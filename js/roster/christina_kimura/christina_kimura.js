@@ -39,10 +39,11 @@ registerCharacterTemplate({
     cutsceneKind: 'single_strike',
     windupSec: 0.46,
     followThroughSec: 0.44,
-    desc: 'Deals heavy Physical damage to 1 enemy that cannot be dodged and always crits, while gaining Physical Immunity for 4s.',
+    desc: 'Deals heavy Physical damage to 1 enemy that cannot be dodged, always crits, and ignores shields, while gaining Physical Immunity for 4s.',
     action: 'ub_christina_number_avalon',
     mult: 4,
     immuneSec: 4,
+    ignoreShields: true,
   },
   autoSkills: {
     auto: {
@@ -60,10 +61,11 @@ registerCharacterTemplate({
       callout: 'Power surges!',
       windupSec: 0.32,
       followThroughSec: 0.30,
-      desc: 'Increases own Physical ATK by +32% and TP Gain Rate by +35% for 15s.',
+      desc: 'Increases own Physical ATK by +32%, TP Gain Rate by +50% for 15s, and grants self TP.',
       action: 'buff_self_patk_tpgain',
       patkPct: 0.32,
-      tpGainPct: 0.35,
+      tpGainPct: 0.50,
+      selfTpGrant: 140,
       durationSec: 15,
     },
     skill2: {

@@ -214,10 +214,29 @@ function createCombatUnit(templateId, side, slotIndex, customZoneOverride = null
         type: p.buff.type,
         val: p.buff.val ?? 0,
         remaining: p.buff.durationSec ?? 999,
+        nonRemovable: Boolean(p.buff.nonRemovable),
       });
     }
   }
+
+  const rawBuffPush = unit.buffs.push.bind(unit.buffs);
+  unit.buffs.push = (...items) => {
+    if (hasBuffBlock(unit)) {
+      spawnPopup(unit, 'BUFF BLOCKED', 'text-fuchsia-300 font-bold text-[11px]', -24);
+      return unit.buffs.length;
+    }
+    return rawBuffPush(...items);
+  };
+
   return unit;
+}
+
+function hasBuffBlock(unit) {
+  return Boolean(
+    unit &&
+    Array.isArray(unit.debuffs) &&
+    unit.debuffs.some((d) => d && d.type === 'buffBlock' && d.remaining > 0)
+  );
 }
 
 const SMART_ENEMY_STRATEGIES = [
@@ -821,6 +840,16 @@ function selectTargets(attacker, rule, count = 1, maxRange = 750) {
   );
 
   if (rule === 'nearest' || rule === 'frontmost') {
+    if (count === 1 && attacker?._rampTargetUid && Array.isArray(attacker?._rampStacks) && attacker._rampStacks.length > 0) {
+      const lockedTarget = enemies.find((e) => e && e.alive && e.uid === attacker._rampTargetUid);
+      if (lockedTarget) {
+        const hasActiveTauntInRange = taunters.length > 0;
+        const lockedIsTaunter = taunters.some((t) => t.uid === lockedTarget.uid);
+        if (!hasActiveTauntInRange || lockedIsTaunter) {
+          return [lockedTarget];
+        }
+      }
+    }
     if (taunters.length > 0 && count === 1) {
       return [
         taunters.sort(
@@ -1439,11 +1468,89 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
     : null;
   const weaknessMult = weaknessEntry ? Math.max(0.1, 1 - Number(weaknessEntry.val ?? 0.25)) : 1;
 
-  const critChance = Math.min(0.95, atkEff.critRate + (options.bonusCrit || 0));
+  let physDmgBuffBonus = 0;
+  let magDmgBuffBonus = 0;
+  let buffCritBonus = 0;
+  if (Array.isArray(attacker.buffs)) {
+    for (const b of attacker.buffs) {
+      if (!b || (b.remaining ?? 1) <= 0) continue;
+      if (damageType === 'physical' && b.type === 'physDmgUp') {
+        physDmgBuffBonus += Number(b.val || 0);
+      }
+      if (damageType === 'magical' && b.type === 'magDmgUp') {
+        magDmgBuffBonus += Number(b.val || 0);
+      }
+      if (b.type === 'critRateUp') {
+        buffCritBonus += Number(b.val || 0);
+      }
+    }
+  }
+
+  let rampStackBonus = 0;
+  let rampCritBonus = 0;
+  const rampPassive = Array.isArray(attacker.passives)
+    ? attacker.passives.find((p) => p && p.type === 'same_target_ramp_stacks')
+    : null;
+  if (rampPassive && defender) {
+    const maxStacks = Math.max(1, Math.round(rampPassive.maxStacks ?? 5));
+    const dur = Number(rampPassive.stackDurationSec ?? 12);
+    const sustainRed = Number(rampPassive.sustainReductionAtMax ?? 0.30);
+    const tpMult = Number(rampPassive.hitTpMult ?? 2.0);
+    if (!Array.isArray(defender.debuffs)) defender.debuffs = [];
+    let debuffEntry = defender.debuffs.find(
+      (d) => d && d.type === 'mentalFocusMark' && d.sourceUid === attacker.uid
+    );
+    if (!options.skipRampStack) {
+      for (const u of battle.units || []) {
+        if (!u || u.uid === attacker.uid || !Array.isArray(u.debuffs)) continue;
+        u.debuffs = u.debuffs.filter((d) => !(d && d.type === 'mentalFocusMark' && d.sourceUid === attacker.uid));
+      }
+      if (!debuffEntry) {
+        debuffEntry = {
+          type: 'mentalFocusMark',
+          name: rampPassive.name || 'Mental Focus',
+          sourceUid: attacker.uid,
+          stacks: 0,
+          stackTimers: [],
+          remaining: dur,
+          nonRemovable: true,
+        };
+        defender.debuffs.push(debuffEntry);
+      }
+      if (!Array.isArray(debuffEntry.stackTimers)) debuffEntry.stackTimers = [];
+      debuffEntry.stackTimers.push(dur);
+      if (debuffEntry.stackTimers.length > maxStacks) {
+        debuffEntry.stackTimers.sort((a, b) => b - a);
+        debuffEntry.stackTimers.length = maxStacks;
+      }
+      debuffEntry.stacks = debuffEntry.stackTimers.length;
+      debuffEntry.remaining = Math.max(dur, ...debuffEntry.stackTimers);
+      const isMax = debuffEntry.stacks >= maxStacks;
+      debuffEntry.healShieldReduction = isMax ? sustainRed : 0;
+      debuffEntry.hitTpMult = isMax ? tpMult : 1;
+      attacker._rampTargetUid = defender.uid;
+      attacker._rampStacks = debuffEntry.stackTimers.map((rem) => ({ remaining: rem }));
+      spawnPopup(
+        defender,
+        `FOCUS ${debuffEntry.stacks}/${maxStacks}${isMax ? ' (MAX)' : ''}`,
+        'text-rose-300 font-extrabold text-[11px]',
+        -22
+      );
+    }
+    const activeStacks = debuffEntry
+      ? Math.min(maxStacks, Array.isArray(debuffEntry.stackTimers) ? debuffEntry.stackTimers.length : debuffEntry.stacks || 0)
+      : 0;
+    if (damageType === 'physical' && activeStacks > 0) {
+      rampStackBonus = activeStacks * Number(rampPassive.physDmgPerStack ?? 0.12);
+      rampCritBonus = activeStacks * Number(rampPassive.critPerStack ?? 0.06);
+    }
+  }
+
+  const critChance = Math.min(0.95, atkEff.critRate + (options.bonusCrit || 0) + rampCritBonus + buffCritBonus);
   const isCrit = Boolean(options.guaranteedCrit) || Math.random() < critChance;
   const critMultiplier = isCrit ? (options.critMultOverride ?? attacker.critMult) : 1;
   const damageDealtMultiplier =
-    (1 + (options.damageDealtBonus || 0) + activeMarkBonus) *
+    (1 + (options.damageDealtBonus || 0) + activeMarkBonus + physDmgBuffBonus + magDmgBuffBonus + rampStackBonus) *
     weaknessMult *
     getAntiStallDamageDealtMultiplier();
   const damageTakenMultiplier = getAntiStallDamageTakenMultiplier() * (1 + curseDmgTakenBonus);  // Master Formula: floor((Base Damage * Crit Multiplier * Damage Dealt Multiplier) / (1 + max(0, Effective Defense) / 100) * Damage Taken Multiplier) - Damage Barriers
@@ -1454,7 +1561,7 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
     )
   );
 
-  const absorbed = absorbShieldDamage(defender, damageType, mitigatedDmg);
+  const absorbed = options.ignoreShields ? 0 : absorbShieldDamage(defender, damageType, mitigatedDmg);
   const blockedDmg = Math.max(0, Math.min(mitigatedDmg, Math.round(Number(absorbed) || 0)));
   const finalDmg = Math.max(0, mitigatedDmg - absorbed);
   if (absorbed > 0 && damageType === 'magical' && defender.alive) {    const convertRatio = defender.ub?.magicAbsorbToHpRecRatio ?? 0.50;
@@ -1540,7 +1647,15 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   if (finalDmg > 0 && defender.hp > 0) {    const effMaxHp = Math.max(1, defender.effectiveMaxHp || defender.maxHp);
     const rankLevelMult = Math.max(0.7, defender.rankLevelMultiplier ?? 1.0);
     const rawDamageTp = BASE_DAMAGE_TP_FACTOR * (finalDmg / effMaxHp);
-    gainTp(defender, rawDamageTp, false, rankLevelMult);
+    let focusTpMult = 1;
+    if (Array.isArray(defender.debuffs)) {
+      for (const d of defender.debuffs) {
+        if (d && d.type === 'mentalFocusMark' && (d.hitTpMult ?? 1) > 1) {
+          focusTpMult = Math.max(focusTpMult, Number(d.hitTpMult));
+        }
+      }
+    }
+    gainTp(defender, rawDamageTp, false, rankLevelMult * focusTpMult);
   }
 
   if (defender.hp <= 0 && defender.alive) {
@@ -1558,11 +1673,23 @@ function dealDamage(attacker, defender, rawMultiplier, damageType, options = {})
   return dmg;
 }
 
+function getReceivedSustainMultiplier(target) {
+  if (!target || !Array.isArray(target.debuffs)) return 1;
+  let mult = 1;
+  for (const d of target.debuffs) {
+    if (d && d.type === 'mentalFocusMark' && (d.healShieldReduction ?? 0) > 0) {
+      mult *= Math.max(0, 1 - Number(d.healShieldReduction));
+    }
+  }
+  return mult;
+}
+
 function healUnit(healer, target, rawHealAmount, label = 'Heal') {
   if (!target || !target.alive) return 0;
   const casterHealMult = getHpRecoveryMultiplier(healer);
   const sustainMult = getAntiStallSustainMultiplier();
-  const amount = rawHealAmount * casterHealMult * sustainMult;  const before = target.hp;
+  const focusRecvMult = getReceivedSustainMultiplier(target);
+  const amount = rawHealAmount * casterHealMult * sustainMult * focusRecvMult;  const before = target.hp;
   target.hp = Math.min(target.maxHp, target.hp + amount);
   const actualHeal = target.hp - before;
   const roundedHeal = Math.round(actualHeal);
@@ -1664,10 +1791,15 @@ function absorbShieldDamage(defender, damageType, incomingDmg) {
 
 function applyTypedShield(caster, target, type, amount, sourceKey = 'default', durationSec = 14) {
   if (!target || !target.alive) return 0;
+  if (hasBuffBlock(target)) {
+    spawnPopup(target, 'BUFF BLOCKED', 'text-fuchsia-300 font-bold text-[11px]', -24);
+    return 0;
+  }
   const eff = getEffectiveStats(caster);
   const sustainMult = getAntiStallSustainMultiplier();
+  const focusRecvMult = getReceivedSustainMultiplier(target);
   const minVal = type === 'universal' ? 20 : 25;
-  const finalShield = Math.max(minVal, Math.round(amount * eff.shieldMult * sustainMult));
+  const finalShield = Math.max(minVal, Math.round(amount * eff.shieldMult * sustainMult * focusRecvMult));
   const fullKey = `${caster.uid}_${sourceKey}`;
 
   if (!Array.isArray(target.shieldEntries)) target.shieldEntries = [];
@@ -2365,12 +2497,19 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
     case 'buff_self_patk_tpgain': {
       const patkPct = sk.patkPct || 0.32;
       const tpGainPct = sk.tpGainPct || 0.35;
+      const selfTpGrant = Number(sk.selfTpGrant || 0);
       const dur = sk.durationSec || 15;
       spawnFx('aoe', unit, unit, '#f59e0b');
       unit.buffs.push({ type: 'patkUp', val: patkPct, remaining: dur });
       unit.buffs.push({ type: 'tpGainUp', val: tpGainPct, remaining: dur });
+      if (selfTpGrant > 0) {
+        gainTp(unit, selfTpGrant, true);
+      }
       spawnPopup(unit, `+PATK & +TP GAIN!`, 'text-amber-300 font-extrabold text-xs', -20);
-      addLog('skill', `${unit.name} activated ${skillLabel} (+${Math.round(patkPct * 100)}% PATK & +${Math.round(tpGainPct * 100)}% TP Gain for ${dur}s)!`);
+      addLog(
+        'skill',
+        `${unit.name} activated ${skillLabel} (+${Math.round(patkPct * 100)}% PATK & +${Math.round(tpGainPct * 100)}% TP Gain for ${dur}s${selfTpGrant > 0 ? `, +${selfTpGrant} base TP` : ''})!`
+      );
       break;
     }
     case 'buff_self_patk_crit_haste': {
@@ -2470,11 +2609,37 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
       break;
     }    case 'heal_allies_range': {      const rangeVal = sk.range ?? 200;
       const allies = selectAllies(unit, 'allies_in_range', 99, rangeVal);
-      for (const a of allies) {
-        spawnFx('orb', unit, a, '#34d399');
-        healUnit(unit, a, unit.matk * (sk.healMult ?? 1.25), skillLabel);
+      if (sk.hotDurationSec && sk.hotDurationSec > 0) {
+        const baseStat = unit.matk > 0 ? unit.matk : unit.patk;
+        const tickHeal = Math.max(1, Math.round(baseStat * (sk.hotTickMult ?? 0.22)));
+        const hotKey = `${unit.uid}_${skillKey}_hot`;
+        for (const a of allies) {
+          spawnFx('orb', unit, a, '#34d399');
+          const existingHot = a.buffs.find((b) => b.type === 'hot' && b.hotKey === hotKey);
+          if (existingHot) {
+            existingHot.tickHeal = tickHeal;
+            existingHot.remaining = sk.hotDurationSec;
+          } else {
+            a.buffs.push({
+              type: 'hot',
+              hotKey,
+              casterUid: unit.uid,
+              tickHeal,
+              tickTimer: 1.0,
+              remaining: sk.hotDurationSec,
+              label: skillLabel,
+            });
+          }
+          spawnPopup(a, '+REGEN', 'text-emerald-300 font-bold text-xs', -20);
+        }
+        addLog('skill', `${unit.name} granted ${sk.hotDurationSec}s Healing Over Time to ${allies.length} ally(s) within ${rangeVal} range with ${skillLabel}!`);
+      } else {
+        for (const a of allies) {
+          spawnFx('orb', unit, a, '#34d399');
+          healUnit(unit, a, (unit.matk > 0 ? unit.matk : unit.patk) * (sk.healMult ?? 1.25), skillLabel);
+        }
+        addLog('skill', `${unit.name} restored HP to ${allies.length} ally(s) within ${rangeVal} range with ${skillLabel}!`);
       }
-      addLog('skill', `${unit.name} restored HP to ${allies.length} ally(s) within ${rangeVal} range with ${skillLabel}!`);
       break;
     }
     case 'phys_aoe_750_kill_tp': {
@@ -2502,6 +2667,9 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
       const [t] = selectTargets(unit, 'frontmost', 1);
       unit.buffs.push({ type: 'pdefUp', val: sk.pdefPct ?? 0.40, remaining: sk.durationSec ?? 7 });
       spawnPopup(unit, '+PDEF', 'text-sky-300 font-bold text-xs', -22);
+      if (sk.healHpPct && sk.healHpPct > 0) {
+        healUnit(unit, unit, unit.maxHp * sk.healHpPct, skillLabel);
+      }
       if (t) {
         moveUnitToTarget(unit, t, { offset: 65, fxColor: '#f472b6', popup: 'CHARGE!', popupClass: 'text-pink-300 font-extrabold text-xs' });
         spawnFx('slash', unit, t, '#f472b6');
@@ -2560,6 +2728,7 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
           moveUnitToTarget(unit, t, { offset: 72, fxColor: '#c084fc', popup: 'POUNCE!', popupClass: 'text-purple-300 font-extrabold text-xs' });
         }
         spawnFx('slash', unit, t, '#c084fc');
+        const hpBeforeHit = t.hp;
         const d = dealDamage(unit, t, sk.mult ?? 1.55, 'physical', {
           baseHitTp: sk.baseHitTp ?? 112,
           label: skillLabel,
@@ -2802,6 +2971,8 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
           const burnSec = Math.round(sk.burnDuration ?? 4);
           t.debuffs.push({
             type: 'burn',
+            sourceUid: unit.uid,
+            damageType: unit.damageType === 'physical' ? 'physical' : 'magical',
             val: sk.burnVal ?? 0.04,
             remaining: burnSec,
             tickTimer: 1.0,
@@ -3231,6 +3402,186 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
       }
       break;
     }
+    case 'ub_karina_crit_ward': {
+      const allies = selectAllies(unit, 'all_allies');
+      const critPct = Number(unit.ub?.critRatePct ?? 0.30);
+      const shieldAmt = Number(unit.ub?.shieldAmount ?? ((unit.matk || 0) * (unit.ub?.shieldMult ?? 1.40)));
+      const dur = Number(unit.ub?.durationSec ?? 18);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#38bdf8');
+        a.buffs.push({ type: 'critRateUp', val: critPct, remaining: dur });
+        if (shieldAmt > 0) {
+          grantMagicShield(unit, a, shieldAmt, 'ub_karina_crit_ward', dur);
+        }
+        spawnPopup(a, `+${Math.round(critPct * 100)}% CRIT`, 'text-amber-300 font-extrabold text-xs', -18);
+      }
+      addLog('ub', `★ ${unit.name} cast ${skillLabel}: +${Math.round(critPct * 100)}% Crit Rate & Shield to all allies for ${dur}s!`);
+      break;
+    }
+    case 'karina_special_auto_role_buff': {
+      const allies = selectAllies(unit, 'all_allies');
+      const dur = Number(sk.durationSec ?? 12);
+      const tankDefPct = Number(sk.tankDefPct ?? 0.25);
+      const dpsDmgPct = Number(sk.dpsDmgPct ?? 0.20);
+      const supTpGainPct = Number(sk.supportTpGainPct ?? 0.30);
+      const supTpGrant = Number(sk.supportTpGrant ?? 80);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#34d399');
+        const zone = String(a.positionZone || '').toLowerCase();
+        const isTank = zone === 'vanguard' || (a.maxHp >= 33000 && a.pdef >= 520);
+        const isSupport = !isTank && (zone === 'support' || a.uid === unit.uid);
+        if (isTank) {
+          a.buffs.push({ type: 'pdefUp', val: tankDefPct, remaining: dur });
+          a.buffs.push({ type: 'mdefUp', val: tankDefPct, remaining: dur });
+          spawnPopup(a, `+${Math.round(tankDefPct * 100)}% P/MDEF`, 'text-sky-300 font-bold text-xs', -18);
+        } else if (isSupport) {
+          a.buffs.push({ type: 'tpGainUp', val: supTpGainPct, remaining: dur });
+          if (supTpGrant > 0) gainTp(a, supTpGrant, true);
+          spawnPopup(a, `+${Math.round(supTpGainPct * 100)}% TP GAIN`, 'text-emerald-300 font-bold text-xs', -18);
+        } else {
+          a.buffs.push({ type: 'physDmgUp', val: dpsDmgPct, remaining: dur });
+          a.buffs.push({ type: 'magDmgUp', val: dpsDmgPct, remaining: dur });
+          spawnPopup(a, `+${Math.round(dpsDmgPct * 100)}% P/MDMG`, 'text-amber-300 font-bold text-xs', -18);
+        }
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} on all allies (0 DMG, ${dur}s role buffs).`);
+      break;
+    }
+    case 'karina_skill1_surge': {
+      const allies = selectAllies(unit, 'all_allies');
+      const dur = Number(sk.durationSec ?? 12);
+      const physPct = Number(sk.physDmgPct ?? 0.22);
+      const magPct = Number(sk.magDmgPct ?? 0.22);
+      const hastePct = Number(sk.allyHastePct ?? 0.50);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#c084fc');
+        if (physPct > 0) a.buffs.push({ type: 'physDmgUp', val: physPct, remaining: dur });
+        if (magPct > 0) a.buffs.push({ type: 'magDmgUp', val: magPct, remaining: dur });
+        if (a.uid !== unit.uid && hastePct > 0) {
+          a.buffs.push({ type: 'haste', val: hastePct, remaining: dur });
+          spawnPopup(a, `+${Math.round(hastePct * 100)}% AV SPD!`, 'text-purple-300 font-extrabold text-xs', -16);
+        } else {
+          spawnPopup(a, `+P/MDMG!`, 'text-amber-300 font-bold text-xs', -16);
+        }
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} (+P/MDMG to all allies & +${Math.round(hastePct * 100)}% AV speed to allies except self for ${dur}s)!`);
+      break;
+    }
+    case 'karina_skill2_front_blast': {
+      const maxRange = Number(sk.range ?? 200);
+      const mult = Number(sk.mult ?? 1.45);
+      const kbPos = Number(sk.knockbackPos ?? 200);
+      const frontTargets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      const mainTarget = frontTargets[0] || selectTargets(unit, 'nearest', 1)[0];
+      if (frontTargets.length > 0) {
+        for (let idx = 0; idx < frontTargets.length; idx++) {
+          const ft = frontTargets[idx];
+          if (!ft || !ft.alive) continue;
+          const isMain = mainTarget && ft.uid === mainTarget.uid;
+          spawnFx('beam', unit, ft, '#a855f7');
+          dealDamage(unit, ft, mult, 'magical', {
+            baseHitTp: idx === 0 ? (sk.baseHitTp ?? 110) : 0,
+            label: skillLabel,
+            knockbackPos: isMain ? kbPos : 0,
+          });
+        }
+        addLog('skill', `${unit.name} cast ${skillLabel} on ${frontTargets.length} front target(s) (${kbPos} knockback on ${mainTarget?.name || 'main target'})!`);
+      }
+      break;
+    }
+    case 'ub_karina_crit_ward': {
+      const allies = selectAllies(unit, 'all_allies');
+      const critPct = Number(unit.ub?.critRatePct ?? 0.30);
+      const shieldAmt = Number(unit.ub?.shieldAmount ?? ((unit.matk || 0) * (unit.ub?.shieldMult ?? 1.40)));
+      const dur = Number(unit.ub?.durationSec ?? 18);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#38bdf8');
+        a.buffs.push({ type: 'critRateUp', val: critPct, remaining: dur });
+        if (shieldAmt > 0) {
+          grantMagicShield(unit, a, shieldAmt, 'ub_karina_crit_ward', dur);
+        }
+        spawnPopup(a, `+${Math.round(critPct * 100)}% CRIT`, 'text-amber-300 font-extrabold text-xs', -18);
+      }
+      addLog('ub', `★ ${unit.name} cast ${skillLabel}: +${Math.round(critPct * 100)}% Crit Rate & Shield to all allies for ${dur}s!`);
+      break;
+    }
+    case 'karina_special_auto_role_buff': {
+      const allies = selectAllies(unit, 'all_allies');
+      const dur = Number(sk.durationSec ?? 12);
+      const tankDefPct = Number(sk.tankDefPct ?? 0.25);
+      const dpsDmgPct = Number(sk.dpsDmgPct ?? 0.20);
+      const supTpGainPct = Number(sk.supportTpGainPct ?? 0.30);
+      const supTpGrant = Number(sk.supportTpGrant ?? 80);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#34d399');
+        const zone = String(a.positionZone || '').toLowerCase();
+        const isTank = zone === 'vanguard' || (a.maxHp >= 33000 && a.pdef >= 520);
+        const isSupport = !isTank && (zone === 'support' || a.uid === unit.uid);
+        if (isTank) {
+          a.buffs.push({ type: 'pdefUp', val: tankDefPct, remaining: dur });
+          a.buffs.push({ type: 'mdefUp', val: tankDefPct, remaining: dur });
+          spawnPopup(a, `+${Math.round(tankDefPct * 100)}% P/MDEF`, 'text-sky-300 font-bold text-xs', -18);
+        } else if (isSupport) {
+          a.buffs.push({ type: 'tpGainUp', val: supTpGainPct, remaining: dur });
+          if (supTpGrant > 0) gainTp(a, supTpGrant, true);
+          spawnPopup(a, `+${Math.round(supTpGainPct * 100)}% TP GAIN`, 'text-emerald-300 font-bold text-xs', -18);
+        } else {
+          a.buffs.push({ type: 'physDmgUp', val: dpsDmgPct, remaining: dur });
+          a.buffs.push({ type: 'magDmgUp', val: dpsDmgPct, remaining: dur });
+          spawnPopup(a, `+${Math.round(dpsDmgPct * 100)}% P/MDMG`, 'text-amber-300 font-bold text-xs', -18);
+        }
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} on all allies (0 DMG, ${dur}s role buffs).`);
+      break;
+    }
+    case 'karina_skill1_surge': {
+      const allies = selectAllies(unit, 'all_allies');
+      const dur = Number(sk.durationSec ?? 12);
+      const physPct = Number(sk.physDmgPct ?? 0.22);
+      const magPct = Number(sk.magDmgPct ?? 0.22);
+      const hastePct = Number(sk.allyHastePct ?? 0.50);
+      for (const a of allies) {
+        if (!a || !a.alive) continue;
+        spawnFx('orb', unit, a, '#c084fc');
+        if (physPct > 0) a.buffs.push({ type: 'physDmgUp', val: physPct, remaining: dur });
+        if (magPct > 0) a.buffs.push({ type: 'magDmgUp', val: magPct, remaining: dur });
+        if (a.uid !== unit.uid && hastePct > 0) {
+          a.buffs.push({ type: 'haste', val: hastePct, remaining: dur });
+          spawnPopup(a, `+${Math.round(hastePct * 100)}% AV SPD!`, 'text-purple-300 font-extrabold text-xs', -16);
+        } else {
+          spawnPopup(a, `+P/MDMG!`, 'text-amber-300 font-bold text-xs', -16);
+        }
+      }
+      addLog('skill', `${unit.name} cast ${skillLabel} (+P/MDMG to all allies & +${Math.round(hastePct * 100)}% AV speed to allies except self for ${dur}s)!`);
+      break;
+    }
+    case 'karina_skill2_front_blast': {
+      const maxRange = Number(sk.range ?? 200);
+      const mult = Number(sk.mult ?? 1.45);
+      const kbPos = Number(sk.knockbackPos ?? 200);
+      const frontTargets = selectTargets(unit, 'frontline_range', 99, maxRange);
+      const mainTarget = frontTargets[0] || selectTargets(unit, 'nearest', 1)[0];
+      if (frontTargets.length > 0) {
+        for (let idx = 0; idx < frontTargets.length; idx++) {
+          const ft = frontTargets[idx];
+          if (!ft || !ft.alive) continue;
+          const isMain = mainTarget && ft.uid === mainTarget.uid;
+          spawnFx('beam', unit, ft, '#a855f7');
+          dealDamage(unit, ft, mult, 'magical', {
+            baseHitTp: idx === 0 ? (sk.baseHitTp ?? 110) : 0,
+            label: skillLabel,
+            knockbackPos: isMain ? kbPos : 0,
+          });
+        }
+        addLog('skill', `${unit.name} cast ${skillLabel} on ${frontTargets.length} front target(s) (${kbPos} knockback on ${mainTarget?.name || 'main target'})!`);
+      }
+      break;
+    }
     case 'ub_christina_number_avalon': {
       const [t] = selectTargets(unit, 'nearest', 1);
       const immuneSec = unit.ub?.immuneSec ?? 4;
@@ -3241,8 +3592,12 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
         const d = dealDamage(unit, t, unit.ub?.mult ?? 4, 'physical', {
           guaranteedHit: true,
           guaranteedCrit: true,
+          ignoreShields: Boolean(unit.ub?.ignoreShields),
         });
-        addLog('ub', `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} GUARANTEED CRIT DMG (+${immuneSec}s Physical Immunity)!`);
+        addLog(
+          'ub',
+          `★ ${unit.name} unleashed ${skillLabel} on ${t.name} for ${d} GUARANTEED CRIT DMG${unit.ub?.ignoreShields ? ' (SHIELD-PIERCE)' : ''} (+${immuneSec}s Physical Immunity)!`
+        );
       }
       break;
     }    case 'ub_neneka_mirror_field': {
@@ -3694,6 +4049,8 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
         if (t.alive) {
           t.debuffs.push({
             type: 'burn',
+            sourceUid: unit.uid,
+            damageType: unit.damageType === 'magical' ? 'magical' : 'physical',
             val: 0.04,
             remaining: burnSec,
             tickTimer: 1.0,
@@ -3951,9 +4308,13 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
           if (!t.alive) continue;
           spawnFx('beam', unit, t, '#e879f9');
           if (Array.isArray(t.buffs) && t.buffs.length > 0) {
-            for (let s = 0; s < stripPerHit && t.buffs.length > 0; s++) {
-              const randIdx = Math.floor(Math.random() * t.buffs.length);
-              const [stripped] = t.buffs.splice(randIdx, 1);
+            for (let s = 0; s < stripPerHit; s++) {
+              const dispellable = t.buffs.filter((b) => b && !b.nonRemovable);
+              if (!dispellable.length) break;
+              const picked = dispellable[Math.floor(Math.random() * dispellable.length)];
+              const idxInBuffs = t.buffs.indexOf(picked);
+              if (idxInBuffs < 0) break;
+              const [stripped] = t.buffs.splice(idxInBuffs, 1);
               if (stripped) {
                 if (stripped.type === 'shield') {
                   dispelShieldBuffEntry(t, stripped);
@@ -4039,6 +4400,134 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
       unit.gsExtensionTpBonus = 0;
       spawnPopup(unit, 'GREAT SWORD EQUIPPED!', 'text-amber-300 font-extrabold text-xs', -24);      break;
     }
+    case 'mag_two_nearest_strip': {
+      const maxTargets = sk.maxTargets ?? 2;
+      const mult = sk.mult ?? 1.45;
+      const stripCount = Math.max(1, Math.round(sk.stripCount ?? 1));
+      const targets = selectTargets(unit, 'nearest', maxTargets);
+      let strippedTotal = 0;
+      targets.forEach((t, idx) => {
+        if (!t.alive) return;
+        spawnFx('beam', unit, t, '#a855f7');
+        dealDamage(unit, t, mult, 'magical', {
+          baseHitTp: idx === 0 ? (sk.baseHitTp ?? 115) : 0,
+          label: skillLabel,
+        });
+        if (t.alive && Array.isArray(t.buffs) && t.buffs.length > 0) {
+          let strippedOnTarget = 0;
+          for (let s = 0; s < stripCount; s++) {
+            const dispellable = t.buffs.filter((b) => b && !b.nonRemovable);
+            if (!dispellable.length) break;
+            const picked = dispellable[Math.floor(Math.random() * dispellable.length)];
+            const idxInBuffs = t.buffs.indexOf(picked);
+            if (idxInBuffs < 0) break;
+            const [stripped] = t.buffs.splice(idxInBuffs, 1);
+            if (stripped) {
+              if (stripped.type === 'shield' && typeof removeShieldByBuffEntry === 'function') {
+                removeShieldByBuffEntry(t, stripped);
+              }
+              strippedTotal++;
+              strippedOnTarget++;
+            }
+          }
+          if (strippedOnTarget > 0) {
+            spawnPopup(t, 'DISPEL', 'text-fuchsia-300 font-extrabold text-xs', -22);
+          }
+        }
+      });
+      addLog('skill', `${unit.name} cast ${skillLabel} on ${targets.length} enemy(s)${strippedTotal > 0 ? ` (stripped ${strippedTotal} buff(s))` : ''}!`);
+      break;
+    }
+    case 'ub_sharon_buff_block': {
+      const mult = unit.ub?.mult ?? 2.05;
+      const blockDur = unit.ub?.buffBlockDurationSec ?? 9;
+      const enemies = selectTargets(unit, 'all_enemies');
+      enemies.forEach((e, idx) => {
+        if (!e.alive) return;
+        spawnFx('aoe', unit, e, '#a855f7');
+        dealDamage(unit, e, mult, 'magical', {
+          baseHitTp: idx === 0 ? 0 : 0,
+          label: skillLabel,
+        });
+        if (e.alive) {
+          const existing = e.debuffs.find((d) => d.type === 'buffBlock');
+          if (existing) {
+            existing.remaining = Math.max(existing.remaining, blockDur);
+          } else {
+            e.debuffs.push({ type: 'buffBlock', val: 1, remaining: blockDur });
+          }
+          spawnPopup(e, 'BUFF BLOCK', 'text-fuchsia-300 font-extrabold text-xs', -24);
+        }
+      });
+      addLog('ub', `★ ${unit.name} unleashed ${skillLabel} across ${enemies.length} enemy(s) (Magic DMG & ${blockDur}s Buff Block)!`);
+      break;
+    }
+    case 'phys_nearest_range': {
+      const maxRange = sk.range ?? 250;
+      const candidates = selectTargets(unit, 'frontline_range', 99, maxRange);
+      let t = candidates[0] || selectTargets(unit, 'nearest', 1)[0];
+      if (candidates.length > 1) {
+        let bestStacks = -1;
+        for (const cand of candidates) {
+          const mark = Array.isArray(cand?.debuffs)
+            ? cand.debuffs.find((d) => d && d.type === 'mentalFocusMark' && d.sourceUid === unit.uid)
+            : null;
+          const stCount = mark
+            ? Math.max(Number(mark.stacks || 0), Array.isArray(mark.stackTimers) ? mark.stackTimers.length : 0)
+            : 0;
+          if (stCount > bestStacks) {
+            bestStacks = stCount;
+            t = cand;
+          }
+        }
+      }
+      if (t) {
+        spawnFx('slash', unit, t, '#f97316');
+        const d = dealDamage(unit, t, sk.mult ?? 1.35, 'physical', {
+          baseHitTp: sk.baseHitTp ?? 112,
+          label: skillLabel,
+        });
+        addLog('skill', `${unit.name} struck ${t.name} with ${skillLabel} for ${d} DMG!`);
+      }
+      break;
+    }
+    case 'ub_kaori_ramping_barrage': {
+      const castCount = Number(unit._kaoriUbCastCount || 0);
+      const basePct = Number(unit.ub?.atkBuffBasePct ?? unit.ub?.selfAtkBuffPct ?? 0.12);
+      const stepPct = Number(unit.ub?.atkBuffStepPct ?? 0.06);
+      const atkPct = basePct + castCount * stepPct;
+      unit._kaoriUbCastCount = castCount + 1;
+      const hitMults = Array.isArray(unit.ub?.hitMults) && unit.ub.hitMults.length
+        ? unit.ub.hitMults
+        : [0.25, 0.25, 0.25, 0.25, 1.20];
+      const hitInterval = Number(unit.ub?.hitIntervalSec ?? 0.11);
+      unit.buffs.push({
+        type: 'patkUp',
+        val: atkPct,
+        remaining: 9999,
+        nonRemovable: true,
+      });
+      spawnPopup(unit, `+${Math.round(atkPct * 100)}% ATK`, 'text-amber-300 font-extrabold text-xs', -26);
+
+      const [initialTarget] = selectTargets(unit, 'nearest', 1);
+      let hitIdx = 0;
+      scheduleMultiHitWave(unit, hitMults.length, hitInterval, true, () => {
+        const mult = Number(hitMults[hitIdx] ?? 0.25);
+        hitIdx++;
+        const target = initialTarget && initialTarget.alive ? initialTarget : selectTargets(unit, 'nearest', 1)[0];
+        if (!target || !target.alive) return;
+        spawnFx('slash', unit, target, hitIdx === hitMults.length ? '#ef4444' : '#f97316');
+        dealDamage(unit, target, mult, 'physical', {
+          baseHitTp: 0,
+          label: skillLabel,
+        });
+      });
+      addLog(
+        'ub',
+        `★ ${unit.name} unleashed ${skillLabel} (+${Math.round(atkPct * 100)}% permanent ATK, ${hitMults.length}-hit combo for ${Math.round(hitMults.reduce((s, v) => s + v, 0) * 100)}% PATK)!`
+      );
+      break;
+    }
     case 'dummy_shockwave': {
       const mult = unit.ub?.mult ?? 0.85;
       const enemies = selectTargets(unit, 'all_enemies');
@@ -4048,7 +4537,38 @@ function triggerFanggyiFollowUpAutoOnTargets(actingAlly, targetsList, isUb, isAu
       });
       addLog('action', `${unit.name} emitted ${skillLabel}.`);
       break;
-    }  }  battle.activeUbPopupScale = false;}
+    }  }
+  if (unit && unit.alive && Array.isArray(unit.passives)) {
+    const poisonPassive = unit.passives.find((p) => p && p.type === 'post_action_poison_all');
+    if (poisonPassive) {
+      const everyN = Math.max(1, Math.round(poisonPassive.everyNActions ?? 1));
+      unit._poisonActionCount = (unit._poisonActionCount || 0) + 1;
+      if (unit._poisonActionCount % everyN === 0) {
+        const poisonDur = poisonPassive.poisonDurationSec ?? 4;
+        const enemies = selectTargets(unit, 'all_enemies');
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          const existingPoison = e.debuffs.find((d) => d.type === 'poison');
+          if (existingPoison) {
+            if (!existingPoison.sourceUid) existingPoison.sourceUid = unit.uid;
+            if (!existingPoison.damageType) existingPoison.damageType = unit.damageType === 'physical' ? 'physical' : 'magical';
+            existingPoison.remaining = Math.max(existingPoison.remaining, poisonDur);
+          } else {
+            e.debuffs.push({
+              type: 'poison',
+              sourceUid: unit.uid,
+              damageType: unit.damageType === 'physical' ? 'physical' : 'magical',
+              val: 0.04,
+              tickTimer: 1.0,
+              remaining: poisonDur,
+            });
+          }
+          spawnPopup(e, 'POISON', 'text-emerald-400 font-bold text-[11px]', -14);
+        }
+      }
+    }
+  }
+  battle.activeUbPopupScale = false;}
 function triggerMonicaDeathAutoSkill1(defeatedUnit) {
   if (!battle || !Array.isArray(battle.units) || !defeatedUnit) return;
   for (const u of battle.units) {
@@ -4138,9 +4658,46 @@ function triggerCurseBloomOnDebuffInflicted(target, debuffType) {
 function updateBuffsAndDebuffs(unit, dt) {
   if (!unit.alive) return;
 
+  if (Array.isArray(unit._rampStacks) && unit._rampStacks.length > 0) {
+    unit._rampStacks = unit._rampStacks.filter((st) => {
+      st.remaining -= dt;
+      return st.remaining > 0;
+    });
+  }
+  if (Array.isArray(unit.debuffs) && unit.debuffs.length > 0) {
+    const focusPassive = Array.isArray(unit.passives)
+      ? unit.passives.find((p) => p && p.type === 'same_target_ramp_stacks')
+      : null;
+    const maxFocus = Math.max(1, Math.round(focusPassive?.maxStacks ?? 5));
+    const sustainRed = Number(focusPassive?.sustainReductionAtMax ?? 0.30);
+    const tpMult = Number(focusPassive?.hitTpMult ?? 2.0);
+    for (const d of unit.debuffs) {
+      if (d && d.type === 'mentalFocusMark' && Array.isArray(d.stackTimers)) {
+        d.stackTimers = d.stackTimers.filter((rem) => {
+          const nextRem = rem - dt;
+          return nextRem > 0;
+        }).map((rem) => rem - dt);
+        d.stacks = d.stackTimers.length;
+        const isMax = d.stacks >= maxFocus;
+        d.healShieldReduction = isMax ? sustainRed : 0;
+        d.hitTpMult = isMax ? tpMult : 1;
+        d.remaining = d.stacks > 0 ? Math.max(...d.stackTimers) : 0;
+      }
+    }
+  }
+
   for (let i = unit.buffs.length - 1; i >= 0; i--) {
-    unit.buffs[i].remaining -= dt;
-    if (unit.buffs[i].remaining <= 0) {
+    const b = unit.buffs[i];
+    if (b.type === 'hot') {
+      b.tickTimer = (b.tickTimer ?? 1.0) - dt;
+      if (b.tickTimer <= 0) {
+        b.tickTimer += 1.0;
+        const caster = battle.units?.find((u) => u.uid === b.casterUid) || unit;
+        healUnit(caster, unit, b.tickHeal || 0, b.label || 'Regen');
+      }
+    }
+    b.remaining -= dt;
+    if (b.remaining <= 0) {
       unit.buffs.splice(i, 1);
     }
   }
@@ -4158,10 +4715,10 @@ function updateBuffsAndDebuffs(unit, dt) {
   }
 
   const DOT_META = {
-    burn: { label: 'BURN', name: 'Burn', cls: 'text-orange-400 font-bold text-[11px]' },
-    poison: { label: 'POISON', name: 'Poison', cls: 'text-emerald-400 font-bold text-[11px]' },
-    bleed: { label: 'BLEED', name: 'Bleed', cls: 'text-rose-400 font-bold text-[11px]' },
-    windShear: { label: 'WIND SHEAR', name: 'Wind Shear', cls: 'text-teal-300 font-bold text-[11px]' },
+    burn: { label: 'BURN', name: 'Burn', defaultType: 'magical', cls: 'text-orange-400 font-bold text-[11px]' },
+    poison: { label: 'POISON', name: 'Poison', defaultType: 'magical', cls: 'text-emerald-400 font-bold text-[11px]' },
+    bleed: { label: 'BLEED', name: 'Bleed', defaultType: 'physical', cls: 'text-rose-400 font-bold text-[11px]' },
+    windShear: { label: 'WIND SHEAR', name: 'Wind Shear', defaultType: 'physical', cls: 'text-teal-300 font-bold text-[11px]' },
   };
 
   for (let i = unit.debuffs.length - 1; i >= 0; i--) {
@@ -4174,6 +4731,27 @@ function updateBuffsAndDebuffs(unit, dt) {
         // All DoTs deal a fixed 4% of the target's current HP per 1s tick
         const dotDmg = Math.max(1, Math.round(unit.hp * 0.04));
         unit.hp = Math.max(0, unit.hp - dotDmg);
+        const dotDmgType = d.damageType === 'physical' || d.damageType === 'magical'
+          ? d.damageType
+          : dotInfo.defaultType;
+        const dotSourceUid = d.sourceUid ?? d.casterUid ?? d.attackerUid ?? null;
+        const dotSrc = dotSourceUid ? battle.units?.find((u) => u && u.uid === dotSourceUid) : null;
+        if (unit.statsTracked) {
+          unit.statsTracked.damageTaken = (Number(unit.statsTracked.damageTaken) || 0) + dotDmg;
+          if (dotDmgType === 'magical') {
+            unit.statsTracked.magicalDamageTaken = (Number(unit.statsTracked.magicalDamageTaken) || 0) + dotDmg;
+          } else {
+            unit.statsTracked.physicalDamageTaken = (Number(unit.statsTracked.physicalDamageTaken) || 0) + dotDmg;
+          }
+        }
+        if (dotSrc && dotSrc.statsTracked) {
+          dotSrc.statsTracked.damageDealt = (Number(dotSrc.statsTracked.damageDealt) || 0) + dotDmg;
+          if (dotDmgType === 'magical') {
+            dotSrc.statsTracked.magicalDamageDealt = (Number(dotSrc.statsTracked.magicalDamageDealt) || 0) + dotDmg;
+          } else {
+            dotSrc.statsTracked.physicalDamageDealt = (Number(dotSrc.statsTracked.physicalDamageDealt) || 0) + dotDmg;
+          }
+        }
         spawnPopup(unit, `${dotDmg} ${dotInfo.label}`, dotInfo.cls, 6);
         if (unit.hp <= 0 && unit.alive) {
           unit.alive = false;
@@ -4184,6 +4762,12 @@ function updateBuffsAndDebuffs(unit, dt) {
           addLog('ko', `💀 ${unit.name} succumbed to ${dotInfo.name}!`);
           triggerMonicaDeathAutoSkill1(unit);
         }      }
+    }
+    if (d.type === 'mentalFocusMark' && Array.isArray(d.stackTimers)) {
+      if (d.stackTimers.length <= 0) {
+        unit.debuffs.splice(i, 1);
+      }
+      continue;
     }
     d.remaining -= dt;
     if (d.remaining <= 0) {
@@ -4553,7 +5137,11 @@ if (Array.isArray(battle.fields) && battle.fields.length > 0) {
         if (!inZone) continue;
         if (!Array.isArray(target.debuffs)) target.debuffs = [];
         const existingBurn = target.debuffs.find((d) => d && d.type === 'burn');
+        const burnSourceUnit = f.sourceUid ? battle.units?.find((u) => u && u.uid === f.sourceUid) : null;
+        const burnDamageType = burnSourceUnit?.damageType === 'physical' ? 'physical' : 'magical';
         if (existingBurn) {
+          if (!existingBurn.sourceUid && f.sourceUid) existingBurn.sourceUid = f.sourceUid;
+          if (!existingBurn.damageType) existingBurn.damageType = burnDamageType;
           existingBurn.val = Math.max(existingBurn.val ?? 0, f.burnVal ?? 0.04);
           existingBurn.remaining = Math.max(existingBurn.remaining ?? 0, 1.1);
           if (typeof existingBurn.tickTimer !== 'number') {
@@ -4562,6 +5150,8 @@ if (Array.isArray(battle.fields) && battle.fields.length > 0) {
         } else {
           target.debuffs.push({
             type: 'burn',
+            sourceUid: f.sourceUid || null,
+            damageType: burnDamageType,
             val: f.burnVal ?? 0.04,
             remaining: 1.1,
             tickTimer: 1.0,

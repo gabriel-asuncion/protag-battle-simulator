@@ -1575,6 +1575,8 @@ const CHARACTER_CLASS_MAP = {
   yukari: 'Magic-Ward Support',
   mirella_hexthread: 'Chrono Support',
   corvus_voidweaver: 'Debuff Mage',
+  sharon: 'Debuff Mage',
+  kaori: 'Brawler',
   lowan: 'Jammer',
   orin_pyrecaster: 'AoE Burn Mage',
   plume: 'Stripper / Debuff',  ignis_emberheart: 'AoE Burn Mage',
@@ -1661,7 +1663,7 @@ function buildStrategyTeam(strategy = 'balanced') {
 
   const tanks = ['bram_ironclad', 'garrick_stoneguard', 'kuki_shinomiya', 'llima', 'nozomi'];  const bruisers = ['kaelen_ashblade', 'seraphina_dawnblade', 'tsumugi', 'ninon', 'christina_kimura', 'muimi'];  const assassins = ['vespera_nightstep', 'zephyr_shadowstep', 'tamaki'];
   const physDps = ['lyra_windpiercer', 'sylvia_frostbow', 'ninon', 'kaelen_ashblade', 'seraphina_dawnblade', 'serena', 'monica', 'christina_kimura', 'rino_ikeda', 'inori_sakamoto'];
-  const mages = ['orin_pyrecaster', 'ignis_emberheart', 'kyouka', 'corvus_voidweaver', 'lowan', 'plume'];
+  const mages = ['orin_pyrecaster', 'ignis_emberheart', 'kyouka', 'corvus_voidweaver', 'sharon', 'lowan', 'plume'];
   const supports = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller', 'mirella_hexthread', 'monica', 'serena', 'lowan', 'plume'];  const healers = ['talia_dewsong', 'elara_moonbloom', 'yukari', 'sylas_sunweaver', 'aurelia_starcaller'];  const allIds = CHARACTER_TEMPLATES.map((c) => c.id);
   const used = new Set();
   const team = [];
